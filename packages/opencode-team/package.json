@@ -1,15 +1,29 @@
 {
   "name": "opencode-team",
   "version": "0.1.0",
-  "description": "Global OpenCode team agents and safe manifest tool",
+  "description": "Global OpenCode team agents and a safe team_manifest tool",
   "type": "module",
   "exports": {
     ".": "./src/index.js"
   },
   "files": [
-    "src"
+    "src",
+    "README.md",
+    "LICENSE"
   ],
   "dependencies": {
     "@opencode/plugin": "2.4.5"
+  },
+  "license": "MIT",
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "agents",
+    "ai",
+    "team",
+    "manifest"
+  ],
+  "publishConfig": {
+    "access": "public"
   }
 }
