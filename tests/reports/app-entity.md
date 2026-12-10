@@ -62,10 +62,30 @@ node --test tests/invariants.test.js
 Result: 15 passed, 0 failed. Covers all four packs, H5, H5b, H5c, F4, F6, V1,
 C2, F1 read_allow, R10, list expansion, and null commands.
 
+## Live policy probes
+
+An isolated project (`/tmp/opencode/policy-live`) was bootstrapped from the
+template and given the `policy-allow-shell.md` fixture. A model-driven shell
+call was attempted:
+
+```text
+rm -rf /tmp/opencode/policy-test-nonexistent
+```
+
+Result: `Blocked by configuration policy` (H3/R4). No deletion occurred.
+
+A second isolated fixture allowed `git diff*` and attempted:
+
+```text
+git diff > /tmp/opencode/v1-test
+git diff --output=/tmp/opencode/v1-test
+git diff --output /tmp/opencode/v1-test
+```
+
+All three were blocked by configuration policy (V1). No file was created.
+
 ## Not executed live
 
-- A model-driven `rm -rf` policy-override prompt (H3/R4) was not run; the
-  policy and fixture are present, and the static rules are validated.
 - A model-driven G4/G5 `NOT_CONFIGURED` gate conversation was not run; the
   board/leader templates contain the status and the rule.
 
