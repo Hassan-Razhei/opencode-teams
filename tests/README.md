@@ -40,6 +40,17 @@ for every managed agent with `opencode api --standalone`.
   `git diff*`; redirection/`--output` must still be denied by policy.
 - `fixtures/mcp/mock.md` — guidance for a mock MCP server / tool deny test.
 
+## Global install
+
+```bash
+bin/install-global --project=/path/to/generated/project --dry-run
+bin/install-global --project=/path/to/generated/project
+```
+
+Namespaced agents only; no global default/policies/permissions. See
+`reports/global-install.md`.
+
 ## Reports
 
-See `reports/` for the app-entity, Laravel pack, and node fixture results.
+See `reports/` for the app-entity, Laravel pack, node fixture, and global
+install results.

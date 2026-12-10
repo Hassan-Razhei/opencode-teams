@@ -44,6 +44,23 @@ After changing agent files, use `/reload` first. If `/api/agent` still misses
 agents, run `opencode service restart`. `experimental.subagent_depth` must be
 `2`; the default `1` blocks phase leads from launching workers.
 
+## Global install
+
+Install the generated team globally so its leader appears in every project:
+
+```bash
+bin/install-global --project=/path/to/generated/project
+```
+
+This writes namespaced agents (`global-app-entity`, `global-team-*`) to
+`~/.config/opencode/agents/`, installs a global `team-manifest`, and ensures
+`experimental.subagent_depth: 2`. It does **not** set `default_agent`, add
+global permissions/policies, or change Build/Plan. The namespace avoids
+collisions with project-local `app-lead`/`team-*` agents.
+
+The global team is stack-neutral; project-specific test/lint/build commands
+come from a per-project `init-team`/`build-team`.
+
 ## Layout
 
 ```text

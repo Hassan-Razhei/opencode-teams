@@ -1,0 +1,247 @@
+#!/usr/bin/env node
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const lib = require('./lib/team-lib');
+
+const TEMPLATE_ROOT = path.resolve(__dirname, '..');
+
+function usage() {
+  console.log('Usage: bin/install-global --project=DIR [--prefix=global-] [--target=DIR] [--dry-run] [--no-backup]');
+  console.log('Installs a namespaced team globally; keeps Build as default; writes only subagent_depth to global config.');
+}
+
+function parseArgs(argv) {
+  const args = { project: process.cwd(), prefix: 'global-', target: null, dryRun: false, backup: true };
+  for (const arg of argv) {
+    if (arg.startsWith('--project=')) args.project = arg.slice(10).trim();
+    else if (arg.startsWith('--prefix=')) args.prefix = arg.slice(9).trim();
+    else if (arg.startsWith('--target=')) args.target = arg.slice(9).trim();
+    else if (arg === '--dry-run') args.dryRun = true;
+    else if (arg === '--no-backup') args.backup = false;
+    else if (arg === '--help' || arg === '-h') { usage(); process.exit(0); }
+    else { console.error(`install-global: unknown argument: ${arg}`); process.exit(1); }
+  }
+  if (!args.prefix) { console.error('install-global: --prefix must not be empty'); process.exit(1); }
+  return args;
+}
+
+function timestamp() {
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+}
+
+function globalRoot(args) {
+  if (args.target) return path.resolve(args.target);
+  if (process.env.XDG_CONFIG_HOME) return path.join(process.env.XDG_CONFIG_HOME, 'opencode');
+  return path.join(os.homedir(), '.config', 'opencode');
+}
+
+function readJson(file) {
+  if (!fs.existsSync(file)) return null;
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (error) {
+    throw new Error(`invalid JSON in ${file}: ${error.message}`);
+  }
+}
+
+function writeJson(file, value) {
+  const sort = (value) => {
+    if (Array.isArray(value)) return value.map(sort);
+    if (!lib.isPlainObject(value)) return value;
+    const out = {};
+    for (const key of Object.keys(value).sort()) out[key] = sort(value[key]);
+    return out;
+  };
+  fs.writeFileSync(file, `${JSON.stringify(sort(value), null, 2)}\n`, 'utf8');
+}
+
+function backupPath(target, file, stamp) {
+  if (!fs.existsSync(file)) return null;
+  const destination = path.join(target, '.team-backup', stamp, path.relative(target, file));
+  fs.mkdirSync(path.dirname(destination), { recursive: true });
+  fs.cpSync(file, destination, { recursive: true });
+  return destination;
+}
+
+function idTokens(spec) {
+  const tokens = [spec.project.name];
+  for (const lead of spec.phase_leads) {
+    tokens.push(lead.prefix, lead.id);
+  }
+  for (const worker of spec.workers) {
+    tokens.push(worker.id);
+  }
+  return [...new Set(tokens)].sort((a, b) => b.length - a.length);
+}
+
+function replaceIds(text, tokens, prefix) {
+  const escaped = tokens.map((token) => token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const re = new RegExp(escaped.join('|'), 'g');
+  return text.replace(re, (match) => `${prefix}${match}`);
+}
+
+function globalManifestScript(globalTool) {
+  return `#!/usr/bin/env node
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const yaml = require(path.join(__dirname, 'vendor', 'js-yaml'));
+const ROOT = process.cwd();
+const DEFAULT_ROOTS = ['src', 'app', 'tests', 'config', 'routes', 'resources', 'database', 'docs', 'scripts'];
+const EXCLUDED = new Set(['.git', '.team-backup', '.agent', 'team', 'bin', 'node_modules', 'vendor', 'storage/logs', 'storage/app', 'bootstrap/cache', 'dist', 'public/build']);
+const NAME_EXCLUDES = [/\\.env($|\\.)/, /\\.key$/i, /\\.pem$/i, /\\.p12$/i, /(^|\\/)(id_rsa|id_dsa|id_ecdsa|id_ed25519)$/i, /(^|\\/)\\.ssh(\\/|$)/, /\\.sqlite3?$/i];
+
+function excluded(relative) {
+  const normalized = relative.split(path.sep).join('/');
+  for (const segment of EXCLUDED) {
+    if (normalized === segment || normalized.startsWith(segment + '/') || normalized.includes('/' + segment + '/')) return true;
+  }
+  return NAME_EXCLUDES.some((pattern) => pattern.test(normalized));
+}
+
+function layerFor(relative) {
+  const top = relative.split(path.sep)[0];
+  return ({ src: 'app', app: 'app', tests: 'tests', config: 'config', routes: 'routes', resources: 'resources', database: 'database', docs: 'docs' })[top] || top;
+}
+
+function walk(relative, out) {
+  if (excluded(relative)) return;
+  const full = path.join(ROOT, relative);
+  let stat;
+  try { stat = fs.lstatSync(full); } catch { return; }
+  if (stat.isSymbolicLink()) return;
+  if (stat.isDirectory()) {
+    for (const entry of fs.readdirSync(full, { withFileTypes: true })) walk(path.join(relative, entry.name), out);
+    return;
+  }
+  if (!stat.isFile()) return;
+  let buffer;
+  try { buffer = fs.readFileSync(full); } catch { return; }
+  const binary = buffer.includes(0);
+  const text = binary ? '' : buffer.toString('utf8');
+  const lines = text ? text.replace(/\\r\\n/g, '\\n').split('\\n').length - (text.endsWith('\\n') ? 1 : 0) : 0;
+  out.push({ path: relative.split(path.sep).join('/'), lines, sha256: crypto.createHash('sha256').update(buffer).digest('hex'), layer: layerFor(relative) });
+}
+
+function main() {
+  const config = path.join(ROOT, 'team', 'team.yaml');
+  let roots = DEFAULT_ROOTS;
+  if (fs.existsSync(config)) {
+    try { roots = (yaml.load(fs.readFileSync(config, 'utf8')).project.source_roots || DEFAULT_ROOTS); } catch { roots = DEFAULT_ROOTS; }
+  }
+  const out = [];
+  for (const root of roots) walk(root === '.' ? '' : root, out);
+  out.sort((a, b) => a.path.localeCompare(b.path));
+  process.stdout.write(JSON.stringify(out, null, 2) + '\\n');
+}
+
+try { main(); } catch (error) { console.error('team-manifest: ' + error.message); process.exit(1); }
+`;
+}
+
+function transformAgent(text, tokens, prefix, globalTool) {
+  const yaml = lib.requireYaml();
+  const transformed = replaceIds(text, tokens, prefix);
+  if (!transformed.startsWith('---\n')) throw new Error('agent is missing frontmatter');
+  const end = transformed.indexOf('\n---\n', 4);
+  if (end === -1) throw new Error('agent has unterminated frontmatter');
+  const data = yaml.load(transformed.slice(4, end));
+  let body = transformed.slice(end + 5).replace(/^\n/, '');
+  body = body.replace(/bin\/team-manifest/g, globalTool);
+
+  if (!Array.isArray(data.permissions)) data.permissions = [];
+  data.permissions = data.permissions.map((rule) => {
+    if (rule && rule.action === 'shell' && rule.resource === 'bin/team-manifest*') {
+      return { ...rule, resource: `${globalTool}*` };
+    }
+    return rule;
+  });
+  for (const rule of [
+    { action: 'shell', resource: 'sudo*', effect: 'deny' },
+    { action: 'shell', resource: 'rm -rf*', effect: 'deny' },
+    { action: 'shell', resource: '*>*', effect: 'deny' },
+    { action: 'shell', resource: '*--output=*', effect: 'deny' },
+    { action: 'shell', resource: '*--output *', effect: 'deny' },
+  ]) {
+    if (!data.permissions.some((item) => item && item.action === rule.action && item.resource === rule.resource && item.effect === rule.effect)) {
+      data.permissions.push(rule);
+    }
+  }
+  return `---\n${lib.dumpYaml(data)}---\n\n${body}`;
+}
+
+function main() {
+  const args = parseArgs(process.argv.slice(2));
+  const project = path.resolve(args.project);
+  const spec = lib.readYaml(path.join(project, 'team', 'team.yaml'));
+  const localAgents = path.join(project, '.opencode', 'agents');
+  const target = globalRoot(args);
+  const targetAgents = path.join(target, 'agents');
+  const targetConfig = path.join(target, 'opencode.json');
+  const globalTool = path.join(target, 'bin', 'team-manifest');
+  const stamp = timestamp();
+
+  if (!fs.existsSync(localAgents)) throw new Error(`missing generated agents: ${localAgents}`);
+  const tokens = idTokens(spec);
+  const outputs = [];
+  for (const file of fs.readdirSync(localAgents).filter((item) => item.endsWith('.md'))) {
+    const originalId = file.slice(0, -3);
+    const newId = `${args.prefix}${originalId}`;
+    const content = transformAgent(fs.readFileSync(path.join(localAgents, file), 'utf8'), tokens, args.prefix, globalTool);
+    outputs.push({ id: newId, content });
+  }
+  outputs.sort((a, b) => a.id.localeCompare(b.id));
+
+  const existing = readJson(targetConfig) || {};
+  const config = { ...existing };
+  config.$schema = config.$schema || 'https://opencode.ai/config.json';
+  config.experimental = { ...(config.experimental || {}), subagent_depth: 2 };
+  // Deliberately do not set default_agent, permissions, policies, model, or instructions.
+
+  const manifest = globalManifestScript(globalTool);
+
+  if (args.dryRun) {
+    console.log(`[dry-run] target: ${target}`);
+    for (const output of outputs) console.log(`[dry-run] agents/${output.id}.md`);
+    console.log(`[dry-run] bin/team-manifest`);
+    console.log(`[dry-run] opencode.json (depth=2, default preserved)`);
+    return;
+  }
+
+  fs.mkdirSync(targetAgents, { recursive: true });
+  fs.mkdirSync(path.join(target, 'bin'), { recursive: true });
+  if (args.backup) {
+    const files = [targetConfig, ...outputs.map((output) => path.join(targetAgents, `${output.id}.md`)), globalTool];
+    for (const file of files) backupPath(target, file, stamp);
+  }
+
+  for (const output of outputs) {
+    fs.writeFileSync(path.join(targetAgents, `${output.id}.md`), output.content, 'utf8');
+  }
+  fs.writeFileSync(globalTool, manifest, 'utf8');
+  fs.chmodSync(globalTool, 0o755);
+  const vendorSource = path.join(TEMPLATE_ROOT, 'bin', 'vendor', 'js-yaml');
+  const vendorTarget = path.join(target, 'bin', 'vendor', 'js-yaml');
+  fs.rmSync(vendorTarget, { recursive: true, force: true });
+  fs.cpSync(vendorSource, vendorTarget, { recursive: true });
+  writeJson(targetConfig, config);
+
+  console.log(`installed ${outputs.length} global agents in ${targetAgents}`);
+  console.log(`installed ${globalTool}`);
+  console.log(`merged ${targetConfig}: subagent_depth=2, default_agent preserved`);
+  console.log(`prefix: ${args.prefix}; Build/Plan unchanged; no global policies/permissions added`);
+  if (args.backup) console.log(`backup: ${path.join(target, '.team-backup', stamp)}`);
+}
+
+try {
+  main();
+} catch (error) {
+  console.error(`install-global: ${error.message}`);
+  process.exit(1);
+}
