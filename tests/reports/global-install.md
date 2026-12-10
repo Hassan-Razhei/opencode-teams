@@ -1,7 +1,7 @@
 # Global plugin install report
 
 Date: 2026-12-10
-Package: `packages/opencode-team`
+Package: `packages/opencode-team` (npm name: `opencode-global-team`)
 Installed at: `/home/z/.config/opencode/plugins/opencode-team`
 Global config: `/home/z/.config/opencode/opencode.json`
 

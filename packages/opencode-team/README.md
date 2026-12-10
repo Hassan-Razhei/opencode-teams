@@ -1,4 +1,4 @@
-# opencode-team
+# opencode-global-team
 
 An OpenCode plugin package that registers the global team at runtime:
 
@@ -47,7 +47,7 @@ The package is a normal npm package with the server part at `exports["."]`.
 Publish it and install with:
 
 ```bash
-opencode plugin add @scope/opencode-team
+opencode plugin add opencode-global-team
 ```
 
 Keep `@opencode/plugin` compatible with the OpenCode version you target.
