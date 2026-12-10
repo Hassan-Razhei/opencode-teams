@@ -461,6 +461,7 @@ function main() {
   for (const worker of selected.workers) {
     output.push({ id: worker.id, dir: agentsDir, content: frontmatter(spec, worker, 'worker') + workerPrompt(spec, worker) });
   }
+  output.sort((left, right) => left.id.localeCompare(right.id));
 
   if (args.dryRun) {
     for (const agent of output) console.log(`[dry-run] ${path.join(agent.dir, `${agent.id}.md`)} (${Buffer.byteLength(agent.content)} bytes)`);
