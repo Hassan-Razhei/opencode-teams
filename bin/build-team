@@ -132,7 +132,9 @@ function agentPermissions(spec, agent, role) {
   } else if (role === 'phase') {
     permissions.push({ action: 'subagent', resource: `${agent.prefix}*`, effect: 'allow' });
     for (const id of spec.shared_subagents || []) {
-      permissions.push({ action: 'subagent', resource: id, effect: 'allow' });
+      if (!id.startsWith(agent.prefix)) {
+        permissions.push({ action: 'subagent', resource: id, effect: 'allow' });
+      }
     }
   }
 

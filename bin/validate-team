@@ -165,7 +165,9 @@ function validatePhase(spec, lead, data) {
   if (data.mode !== 'subagent') error(`${lead.id}: mode must be subagent`);
   if (!hasAllowPrefix(data.permissions, 'subagent', lead.prefix)) error(`${lead.id}: missing subagent allow ${lead.prefix}*`);
   for (const id of spec.shared_subagents) {
-    if (!hasAllow(data.permissions, 'subagent', id)) error(`${lead.id}: missing shared subagent allow ${id}`);
+    if (!id.startsWith(lead.prefix) && !hasAllow(data.permissions, 'subagent', id)) {
+      error(`${lead.id}: missing shared subagent allow ${id}`);
+    }
   }
   if (data.permissions.some((rule) => rule.action === 'shell' && rule.effect === 'allow')) {
     error(`${lead.id}: phase lead must not have shell`);
