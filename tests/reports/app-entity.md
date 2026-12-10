@@ -59,7 +59,7 @@ cd /home/z/Documents/0-project/opencode-team-template
 node --test tests/invariants.test.js
 ```
 
-Result: 15 passed, 0 failed. Covers all four packs, H5, H5b, H5c, F4, F6, V1,
+Result: 17 passed, 0 failed. Covers all four packs, H5, H5b, H5c, F4, F6, V1,
 C2, F1 read_allow, R10, list expansion, and null commands.
 
 ## Live policy probes

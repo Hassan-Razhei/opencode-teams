@@ -123,3 +123,17 @@ test('null commands disappear from profiles', () => {
   assert.deepEqual(profiles.implement.filter((entry) => entry.includes('{{')), []);
   assert.ok(profiles.implement.includes('git status*'));
 });
+
+test('M1 normalizes a trailing star instead of doubling it', () => {
+  const spec = clone(pack('generic'));
+  spec.commands.test = ['php artisan test*'];
+  const profiles = lib.expandProfiles(spec);
+  assert.ok(profiles.implement.includes('php artisan test*'));
+  assert.ok(!profiles.implement.includes('php artisan test**'));
+});
+
+test('H5 rejects a forbidden command in a profile', () => {
+  const spec = clone(pack('generic'));
+  spec.shell_profiles.read = ['git push*'];
+  assert.throws(() => validate(spec), /H5/);
+});
