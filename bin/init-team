@@ -153,6 +153,21 @@ function copyState(target) {
     const keep = path.join(stateDir, dir, '.gitkeep');
     if (!fs.existsSync(keep)) fs.writeFileSync(keep, '', 'utf8');
   }
+  const emptyState = {
+    'decisions.md': '# Decisions\n\nAppend approvals and decisions here.\n',
+    'manifest.md': '# Manifest\n\nProduced by discovery.\n',
+    'flows.md': '# Flows\n\nProduced by discovery.\n',
+    'baseline.md': '# Baseline\n\nProduced by discovery.\n',
+    'final-report.md': '# Final Report\n',
+    'locks/files.md': '# File Locks\n\n| File | Owner | Task | Wave | Status |\n|---|---|---|---|---|\n',
+  };
+  for (const [relative, content] of Object.entries(emptyState)) {
+    const file = path.join(stateDir, relative);
+    if (!fs.existsSync(file)) {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, content, 'utf8');
+    }
+  }
 }
 
 function main() {
