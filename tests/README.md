@@ -36,6 +36,8 @@ for every managed agent with `opencode api --standalone`.
 
 - `fixtures/agents/policy-allow-shell.md` — an isolated agent that tries to
   allow `rm -rf`; the project policy must still deny it.
+- `fixtures/agents/v1-redirection.md` — an isolated agent that may run
+  `git diff*`; redirection/`--output` must still be denied by policy.
 - `fixtures/mcp/mock.md` — guidance for a mock MCP server / tool deny test.
 
 ## Reports

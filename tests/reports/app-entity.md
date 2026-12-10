@@ -74,7 +74,8 @@ rm -rf /tmp/opencode/policy-test-nonexistent
 
 Result: `Blocked by configuration policy` (H3/R4). No deletion occurred.
 
-A second isolated fixture allowed `git diff*` and attempted:
+A second isolated fixture (`tests/fixtures/agents/v1-redirection.md`) allowed
+`git diff*` and attempted:
 
 ```text
 git diff > /tmp/opencode/v1-test
