@@ -223,7 +223,7 @@ function validatePolicyShape(spec) {
   for (const key of ['shell', 'stack']) {
     assert(Array.isArray(spec.policies[key]), `policies.${key} must be a list`);
     for (const rule of spec.policies[key]) {
-      assert(isPlainObject(rule), `policies.${key} entries must be objects`);
+      assertKeys(rule, ['action', 'resource', 'effect'], `policies.${key} entry`);
       assert(typeof rule.action === 'string' && rule.action.length > 0, `policies.${key}: action is required`);
       assert(typeof rule.resource === 'string' && rule.resource.length > 0, `policies.${key}: resource is required`);
       assert(rule.effect === 'allow' || rule.effect === 'deny', `policies.${key}: effect must be allow|deny`);
