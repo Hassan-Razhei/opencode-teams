@@ -73,6 +73,9 @@ prompt and shell allow.
   - Result: `Permission denied: shell`; no file created.
 - `~/.config/opencode/opencode.json` contains only schema + depth.
 - No `global-global-*` IDs were produced.
+- `/api/agent` at `/home/z` now returns 41 agents: 7 built-ins + 34
+  global agents. `global-app-entity` is in the primary list; the
+  `global-team-*` agents are subagents.
 
 ## Notes
 
