@@ -71,7 +71,7 @@ These read-only workers may be called by any phase lead:
 - G5 static/build: configured static/build commands exist and pass, or are explicitly `NOT_CONFIGURED` with user approval.
 - G6 verification: independent review and coverage check have no open critical/high findings.
 
-Do not claim a gate passed without the command output or report path that proves it.
+Do not claim a gate passed without the command output or report path that proves it. If `commands.test` or `commands.static` is null, record the gate as `NOT_CONFIGURED` and ask for an explicit delivery decision; never mark it `PASS`.
 
 # Command policy
 
