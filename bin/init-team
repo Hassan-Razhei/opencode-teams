@@ -1,0 +1,216 @@
+#!/usr/bin/env node
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const { execFileSync } = require('child_process');
+const lib = require('./lib/team-lib');
+
+const TEMPLATE_ROOT = path.resolve(__dirname, '..');
+
+function usage() {
+  console.log('Usage: bin/init-team --name=app-entity --stack=generic [--force|--merge] [--no-backup] [--target=DIR]');
+}
+
+function parseArgs(argv) {
+  const args = { name: null, stack: 'generic', force: false, merge: false, noBackup: false, target: null };
+  for (const arg of argv) {
+    if (arg.startsWith('--name=')) args.name = arg.slice(7).trim();
+    else if (arg.startsWith('--stack=')) args.stack = arg.slice(8).trim();
+    else if (arg === '--force') args.force = true;
+    else if (arg === '--merge') args.merge = true;
+    else if (arg === '--no-backup') args.noBackup = true;
+    else if (arg.startsWith('--target=')) args.target = arg.slice(9).trim();
+    else if (arg === '--help' || arg === '-h') { usage(); process.exit(0); }
+    else { console.error(`init-team: unknown argument: ${arg}`); process.exit(1); }
+  }
+  if (!args.name) { console.error('init-team: --name is required'); process.exit(1); }
+  if (!['generic', 'node', 'python', 'laravel'].includes(args.stack)) {
+    console.error(`init-team: unknown stack ${args.stack}`);
+    process.exit(1);
+  }
+  if (args.force && args.merge) { console.error('init-team: --force and --merge are mutually exclusive'); process.exit(1); }
+  return args;
+}
+
+function timestamp() {
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+}
+
+function copyIfExists(source, destination) {
+  if (!fs.existsSync(source)) return false;
+  fs.mkdirSync(path.dirname(destination), { recursive: true });
+  fs.cpSync(source, destination, { recursive: true });
+  return true;
+}
+
+function backup(target) {
+  const dir = path.join(target, '.team-backup', timestamp());
+  let count = 0;
+  for (const relative of ['team', 'bin', 'opencode.json', 'AGENTS.md']) {
+    if (copyIfExists(path.join(target, relative), path.join(dir, relative))) count += 1;
+  }
+  return { dir, count };
+}
+
+function replaceProjectField(text, key, value) {
+  const re = new RegExp(`^(\\s*${key}:\\s*)(?:"[^"]*"|'[^']*'|[^\\n#]+)`, 'm');
+  if (!re.test(text)) throw new Error(`pack is missing project.${key}`);
+  return text.replace(re, `$1"${value}"`);
+}
+
+function writeProjectYaml(target, packText, name, stack, mergeExisting) {
+  const file = path.join(target, 'team', 'team.yaml');
+  if (mergeExisting) {
+    const existing = lib.readYaml(file);
+    const pack = lib.requireYaml().load(packText);
+    const merged = lib.mergeMissing(pack, existing);
+    fs.writeFileSync(file, lib.dumpYaml(merged), 'utf8');
+    return;
+  }
+  fs.writeFileSync(file, replaceProjectField(replaceProjectField(packText, 'name', name), 'stack', stack), 'utf8');
+}
+
+function agentBlock(name) {
+  return [
+    '<!-- BEGIN opencode-team -->',
+    '## OpenCode team',
+    '',
+    `This project uses the generated OpenCode team with leader \`${name}\`.`,
+    '',
+    '- Source of truth: `team/team.yaml`.',
+    '- Generate agents: `bin/build-team --all`.',
+    '- Validate files: `bin/validate-team --files`.',
+    '- After changing agent files: `/reload` first; if `/api/agent` still misses agents, run `opencode service restart`.',
+    '- `experimental.subagent_depth` must be `2` so phase leads can launch workers.',
+    '- The team is read-only by default. Destructive or dependency-changing work is a `COMMAND REQUEST` for a supervised terminal.',
+    '- Never read `.env`, keys, certificates, SSH material, logs, SQLite databases, or uploads unless the role explicitly allows the path.',
+    '- Reports live under `.agent/team/reports/<task-id>/<phase>/`.',
+    '',
+    '<!-- END opencode-team -->',
+    '',
+  ].join('\n');
+}
+
+function writeAgentsBlock(target, name) {
+  const file = path.join(target, 'AGENTS.md');
+  const block = agentBlock(name);
+  let text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  const re = /<!-- BEGIN opencode-team -->[\s\S]*?<!-- END opencode-team -->\n?/m;
+  if (re.test(text)) {
+    text = text.replace(re, block);
+  } else {
+    if (text && !text.endsWith('\n')) text += '\n';
+    if (text) text += '\n';
+    text += block;
+  }
+  fs.writeFileSync(file, text, 'utf8');
+}
+
+function writeGitignore(target) {
+  const file = path.join(target, '.gitignore');
+  let text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  const entries = ['.team-backup/', '.agent/team/'];
+  const lines = text.split(/\r?\n/);
+  for (const entry of entries) {
+    if (!lines.includes(entry)) {
+      if (text && !text.endsWith('\n')) text += '\n';
+      text += `${entry}\n`;
+      lines.push(entry);
+    }
+  }
+  fs.writeFileSync(file, text, 'utf8');
+}
+
+function copyBin(target) {
+  const source = path.join(TEMPLATE_ROOT, 'bin');
+  const destination = path.join(target, 'bin');
+  fs.mkdirSync(destination, { recursive: true });
+  for (const entry of fs.readdirSync(source)) {
+    if (entry === 'init-team') continue;
+    copyIfExists(path.join(source, entry), path.join(destination, entry));
+  }
+  for (const script of ['build-team', 'validate-team', 'smoke-team', 'team-manifest']) {
+    const file = path.join(destination, script);
+    if (fs.existsSync(file)) fs.chmodSync(file, 0o755);
+  }
+}
+
+function copyState(target) {
+  const stateDir = path.join(target, '.agent', 'team');
+  fs.mkdirSync(stateDir, { recursive: true });
+  const source = path.join(TEMPLATE_ROOT, 'control', 'state');
+  for (const file of fs.readdirSync(source)) {
+    const destination = path.join(stateDir, file);
+    if (!fs.existsSync(destination)) {
+      fs.copyFileSync(path.join(source, file), destination);
+    }
+  }
+  for (const dir of ['reports', 'locks']) {
+    fs.mkdirSync(path.join(stateDir, dir), { recursive: true });
+    const keep = path.join(stateDir, dir, '.gitkeep');
+    if (!fs.existsSync(keep)) fs.writeFileSync(keep, '', 'utf8');
+  }
+}
+
+function main() {
+  const args = parseArgs(process.argv.slice(2));
+  const target = path.resolve(args.target || process.cwd());
+  fs.mkdirSync(target, { recursive: true });
+
+  const packFile = path.join(TEMPLATE_ROOT, 'control', 'templates', 'packs', `${args.stack}.yaml`);
+  if (!fs.existsSync(packFile)) throw new Error(`missing pack: ${packFile}`);
+  const packText = fs.readFileSync(packFile, 'utf8');
+
+  const teamYaml = path.join(target, 'team', 'team.yaml');
+  const exists = fs.existsSync(teamYaml);
+  if (exists && !args.force && !args.merge) {
+    throw new Error('team/team.yaml already exists; use --merge or --force');
+  }
+
+  if (exists && !args.noBackup) {
+    const result = backup(target);
+    console.log(`backup: ${path.relative(target, result.dir)} (${result.count} path(s))`);
+  } else if (exists && args.noBackup) {
+    console.warn('warning: --no-backup with an existing team; files may be overwritten');
+  }
+
+  fs.mkdirSync(path.join(target, 'team'), { recursive: true });
+  fs.cpSync(path.join(TEMPLATE_ROOT, 'control'), path.join(target, 'team', 'control'), { recursive: true });
+  copyBin(target);
+  copyState(target);
+  writeProjectYaml(target, packText, args.name, args.stack, exists && args.merge);
+  const projectReadme = path.join(TEMPLATE_ROOT, 'control', 'templates', 'project-README.md');
+  if (fs.existsSync(projectReadme)) {
+    const text = fs.readFileSync(projectReadme, 'utf8')
+      .replace(/\{\{PROJECT_NAME\}\}/g, args.name)
+      .replace(/\{\{STACK\}\}/g, args.stack)
+      .replace(/\{\{TEMPLATE_VERSION\}\}/g, '2.2.0');
+    fs.writeFileSync(path.join(target, 'team', 'README.md'), text, 'utf8');
+  } else if (fs.existsSync(path.join(TEMPLATE_ROOT, 'README.md'))) {
+    fs.copyFileSync(path.join(TEMPLATE_ROOT, 'README.md'), path.join(target, 'team', 'README.md'));
+  }
+  writeAgentsBlock(target, args.name);
+  writeGitignore(target);
+
+  execFileSync(process.execPath, [path.join(target, 'bin', 'build-team'), '--all'], { cwd: target, stdio: 'inherit' });
+  execFileSync(process.execPath, [path.join(target, 'bin', 'validate-team'), '--files'], { cwd: target, stdio: 'inherit' });
+
+  const spec = lib.readYaml(path.join(target, 'team', 'team.yaml'));
+  const total = 1 + spec.phase_leads.length + spec.workers.length;
+  console.log('');
+  console.log(`team: ${total} agents (1 leader + ${spec.phase_leads.length} phase leads + ${spec.workers.length} workers)`);
+  console.log(`default_agent: ${spec.project.name}`);
+  console.log(`steps: leader=${spec.steps.leader} phase_lead=${spec.steps.phase_lead}`);
+  console.log('reload: /reload -> /api/agent; if agents are missing: opencode service restart');
+  console.log('policies: sudo/rm -rf + redirection/--output; secrets via base_permissions; logs/SQLite per-agent only');
+}
+
+try {
+  main();
+} catch (error) {
+  console.error(`init-team: ${error.message}`);
+  process.exit(1);
+}

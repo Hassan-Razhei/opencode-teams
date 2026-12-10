@@ -1,0 +1,499 @@
+#!/usr/bin/env node
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const lib = require('./lib/team-lib');
+
+const ROOT = path.resolve(__dirname, '..');
+const TEAM_DIR = path.join(ROOT, 'team');
+const YAML_PATH = path.join(TEAM_DIR, 'team.yaml');
+const PROMPTS_DIR = path.join(TEAM_DIR, 'control', 'prompts');
+const MANIFEST_PATH = path.join(ROOT, '.team-manifest.json');
+
+function usage() {
+  console.log('Usage: bin/build-team --all | --only=id1,id2 | --phase=<phase> [--dry-run] [--prune]');
+}
+
+function parseArgs(argv) {
+  const args = { all: false, only: null, phase: null, dryRun: false, prune: false };
+  for (const arg of argv) {
+    if (arg === '--all') args.all = true;
+    else if (arg === '--dry-run') args.dryRun = true;
+    else if (arg === '--prune') args.prune = true;
+    else if (arg.startsWith('--only=')) args.only = arg.slice(7).split(',').map((s) => s.trim()).filter(Boolean);
+    else if (arg.startsWith('--phase=')) args.phase = arg.slice(8).trim();
+    else if (arg === '--help' || arg === '-h') { usage(); process.exit(0); }
+    else { console.error(`build-team: unknown argument: ${arg}`); process.exit(1); }
+  }
+  if (!args.all && !args.only && !args.phase) args.all = true;
+  return args;
+}
+
+function readPrompt(name) {
+  const file = path.join(PROMPTS_DIR, name);
+  if (!fs.existsSync(file)) throw new Error(`missing prompt template: ${file}`);
+  return fs.readFileSync(file, 'utf8');
+}
+
+function render(template, vars) {
+  return template.replace(/\{\{([A-Z0-9_]+)\}\}/g, (match, key) => {
+    if (!(key in vars)) return match;
+    return String(vars[key]);
+  });
+}
+
+function bullets(items, empty = '- None.') {
+  return items && items.length ? items.map((item) => `- ${item}`).join('\n') : empty;
+}
+
+function codeBullets(items, empty = '- None.') {
+  return items && items.length ? items.map((item) => `- \`${item}\``).join('\n') : empty;
+}
+
+function agentPermissions(spec, agent, role) {
+  const permissions = [
+    { action: '*', resource: '*', effect: 'deny' },
+    { action: 'execute', resource: '*', effect: 'deny' },
+    { action: 'read', resource: '*', effect: 'allow' },
+    { action: 'grep', resource: '*', effect: 'allow' },
+    { action: 'glob', resource: '*', effect: 'allow' },
+  ];
+
+  const secretDenies = [
+    ['*.env', 'deny'],
+    ['*.env.*', 'deny'],
+    ['*.env.example', 'allow'],
+    ['*.key', 'deny'],
+    ['*.pem', 'deny'],
+    ['*_rsa', 'deny'],
+    ['.ssh/**', 'deny'],
+    ['*/.ssh/**', 'deny'],
+    ['~/.ssh/**', 'deny'],
+    ['.git/objects/**', 'deny'],
+    ['storage/logs/**', 'deny'],
+    ['database/*.sqlite', 'deny'],
+  ];
+  for (const [resource, effect] of secretDenies) {
+    permissions.push({ action: 'read', resource, effect });
+  }
+
+  if (role === 'worker') {
+    for (const resource of agent.read_allow || []) {
+      permissions.push({ action: 'read', resource, effect: 'allow' });
+    }
+  }
+
+  permissions.push({ action: 'question', resource: '*', effect: role === 'leader' ? 'allow' : 'deny' });
+  permissions.push({ action: 'edit', resource: '*', effect: 'deny' });
+
+  const stateDir = spec.project.state_dir;
+  if (role === 'leader') {
+    for (const file of ['task.md', 'board.md', 'decisions.md', 'final-report.md']) {
+      permissions.push({ action: 'edit', resource: `${stateDir}/${file}`, effect: 'allow' });
+    }
+  } else if (role === 'phase') {
+    permissions.push({ action: 'edit', resource: `${stateDir}/${agent.board}`, effect: 'allow' });
+    permissions.push({ action: 'edit', resource: `${stateDir}/reports/${agent.phase}/**`, effect: 'allow' });
+  } else {
+    permissions.push({ action: 'edit', resource: `${stateDir}/reports/${agent.phase}/**`, effect: 'allow' });
+    for (const file of agent.writes_state || []) {
+      permissions.push({ action: 'edit', resource: file, effect: 'allow' });
+    }
+    if (agent.kind === 'implementer') {
+      for (const scope of agent.scope || []) {
+        permissions.push({ action: 'edit', resource: scope, effect: 'allow' });
+      }
+      for (const scope of agent.deny_scope || []) {
+        permissions.push({ action: 'edit', resource: scope, effect: 'deny' });
+      }
+    }
+  }
+
+  permissions.push({ action: 'shell', resource: '*', effect: 'deny' });
+  if (role === 'worker') {
+    const profile = agent.shell_profile || 'none';
+    const expanded = lib.expandProfiles(spec);
+    for (const command of expanded[profile] || []) {
+      permissions.push({ action: 'shell', resource: command, effect: 'allow' });
+    }
+  }
+
+  permissions.push({ action: 'subagent', resource: '*', effect: 'deny' });
+  if (role === 'leader') {
+    for (const lead of spec.phase_leads) {
+      permissions.push({ action: 'subagent', resource: lead.id, effect: 'allow' });
+    }
+    for (const id of spec.fast_path || []) {
+      permissions.push({ action: 'subagent', resource: id, effect: 'allow' });
+    }
+    for (const id of spec.shared_subagents || []) {
+      permissions.push({ action: 'subagent', resource: id, effect: 'allow' });
+    }
+  } else if (role === 'phase') {
+    permissions.push({ action: 'subagent', resource: `${agent.prefix}*`, effect: 'allow' });
+    for (const id of spec.shared_subagents || []) {
+      permissions.push({ action: 'subagent', resource: id, effect: 'allow' });
+    }
+  }
+
+  for (const tool of spec.mcp.allow || []) {
+    permissions.push({ action: tool, resource: '*', effect: 'allow' });
+  }
+
+  const skillKey = role === 'leader' ? 'leader' : role === 'phase' ? 'phase_lead' : agent.kind;
+  for (const skill of spec.skills[skillKey] || []) {
+    permissions.push({ action: 'skill', resource: skill, effect: 'allow' });
+  }
+
+  permissions.push({ action: 'external_directory', resource: '*', effect: 'deny' });
+  return permissions;
+}
+
+function frontmatter(spec, agent, role) {
+  const roleKey = role === 'leader' ? 'leader' : role === 'phase' ? 'phase_lead' : agent.kind;
+  const model = agent.model || spec.model_profiles[roleKey] || spec.project.model || null;
+  const data = {
+    description: role === 'leader' ? `Control-layer leader for ${spec.project.name}` : agent.description,
+    mode: role === 'leader' ? 'primary' : 'subagent',
+    steps: agent.steps || spec.steps[roleKey] || 60,
+    permissions: agentPermissions(spec, agent, role),
+  };
+  if (model) data.model = model;
+  return `---\n${lib.dumpYaml(data)}---\n\n`;
+}
+
+const DOD = {
+  discovery: [
+    'Every file in the discovery scope appears in `manifest.md` exactly once.',
+    'Critical flows are mapped in `flows.md`.',
+    'The baseline is recorded in `baseline.md`.',
+    'No application code was edited.',
+  ].join('\n'),
+  analysis: [
+    'Every assigned worker report exists under `reports/analysis/`.',
+    'Every finding has severity, confidence, file:line, and evidence.',
+    'Findings are deduplicated by `file:line:rule`.',
+    'All critical flows are traced end to end.',
+    '`_summary.md` and the phase board are written.',
+  ].join('\n'),
+  specialists: [
+    'Every specialist report exists under `reports/specialists/`.',
+    'Findings are deduplicated and prioritized by severity.',
+    'Cross-domain findings reference the owning domain.',
+    '`_summary.md` and the phase board are written.',
+  ].join('\n'),
+  implementation: [
+    'Every planned change is implemented and assigned to exactly one owner.',
+    'Changed behavior has tests, and the narrow tests pass.',
+    'The formatter has been run for changed files when configured.',
+    'Integration has run and the tree is green.',
+    'No unowned or unrelated changes exist.',
+  ].join('\n'),
+  verification: [
+    'Runner results are recorded with commands and exit codes.',
+    'Reviewer has no open critical or high findings.',
+    'Coverage check has no unsupported claims.',
+    'The diff is reviewed and the final report is ready.',
+  ].join('\n'),
+};
+
+function leaderPrompt(spec, selected) {
+  const template = readPrompt('leader.md');
+  const phaseLeads = selected.phaseLeads.map((lead) => `\`${lead.id}\` — ${lead.description}`);
+  const fastPath = selected.phaseLeads.length
+    ? spec.fast_path.filter((id) => selected.workers.some((worker) => worker.id === id)).map((id) => `\`${id}\``)
+    : [];
+  const routing = (spec.routing && spec.routing.examples) || [];
+  const model = spec.model_profiles.leader || spec.project.model || null;
+  return render(template, {
+    PROJECT_NAME: spec.project.name,
+    PROJECT_STACK: spec.project.stack,
+    INSTRUCTIONS: spec.project.instructions,
+    STATE_DIR: spec.project.state_dir,
+    MODEL_LINE: model ? `Model: ${model}` : 'Inherit the session model.',
+    PHASE_LEADS: bullets(phaseLeads),
+    FAST_PATH: bullets(fastPath),
+    SHARED_SUBAGENTS: bullets((spec.shared_subagents || []).map((id) => `\`${id}\``)),
+    ROUTING_EXAMPLES: routing.length
+      ? routing.map((item) => `- ${item.request}: ${item.agents.map((id) => `\`${id}\``).join(', ')}`).join('\n')
+      : '- None.',
+    COMMANDS: lib.commandSummary(spec.commands),
+    MCP_TOOLS: bullets((spec.mcp.allow || []).map((tool) => `\`${tool}\``)),
+    AGENT_COUNT: String(1 + selected.phaseLeads.length + selected.workers.length),
+    PHASE_LEAD_COUNT: String(selected.phaseLeads.length),
+    STEPS: String(spec.steps.leader),
+    TEMPLATE_VERSION: spec.template_version,
+  });
+}
+
+function phasePrompt(spec, lead, selected) {
+  const template = readPrompt('phase-lead.md');
+  const workers = selected.workers.filter((worker) => worker.phase === lead.phase);
+  return render(template, {
+    ID: lead.id,
+    PHASE: lead.phase,
+    BOARD: lead.board,
+    PREFIX: lead.prefix,
+    WORKERS: workers.length
+      ? workers.map((worker) => `- \`${worker.id}\` — ${worker.description}\n  - Scope: ${worker.scope.join(', ')}`).join('\n')
+      : '- None selected in this build.',
+    SHARED_SUBAGENTS: bullets((spec.shared_subagents || []).map((id) => `\`${id}\``)),
+    STATE_DIR: spec.project.state_dir,
+    DOD: DOD[lead.phase] || 'All phase deliverables are complete, evidence-backed, and documented.',
+    STEPS: String(lead.steps || spec.steps.phase_lead),
+  });
+}
+
+function workerPrompt(spec, worker) {
+  const templateName = {
+    analyst: 'worker-analyst.md',
+    scanner: 'worker-scanner.md',
+    implementer: 'worker-implementer.md',
+    verifier: 'worker-verifier.md',
+    ops: 'worker-ops.md',
+  }[worker.kind];
+  const template = readPrompt(templateName);
+  const reportDir = `${spec.project.state_dir}/reports/${worker.phase}`;
+  return render(template, {
+    ID: worker.id,
+    PHASE: worker.phase,
+    DESCRIPTION: worker.description,
+    SPECIAL_FOCUS: worker.special_focus || 'Use the scope and acceptance criteria.',
+    SCOPE: lib.normalizeCommandList(worker.scope).map((item) => `- \`${item}\``).join('\n'),
+    DENY_SCOPE: worker.deny_scope && worker.deny_scope.length
+      ? worker.deny_scope.map((item) => `- \`${item}\``).join('\n')
+      : 'Nothing outside your scope.',
+    READ_ALLOW: worker.read_allow && worker.read_allow.length
+      ? worker.read_allow.map((item) => `- \`${item}\``).join('\n')
+      : 'None. Logs and SQLite are denied.',
+    WRITES_STATE: worker.writes_state && worker.writes_state.length
+      ? worker.writes_state.map((item) => `- \`${item}\``).join('\n')
+      : 'None. Write only your report.',
+    REPORT_DIR: reportDir,
+    REPORT_PATTERN: `${reportDir}/${worker.id}-w<n>.md`,
+    STATE_DIR: spec.project.state_dir,
+    STEPS: String(worker.steps || spec.steps[worker.kind]),
+  });
+}
+
+function select(spec, args) {
+  if (args.all) {
+    return { leader: true, phaseLeads: spec.phase_leads.slice(), workers: spec.workers.slice() };
+  }
+  if (args.phase) {
+    const lead = spec.phase_leads.find((item) => item.phase === args.phase);
+    if (!lead) throw new Error(`unknown phase: ${args.phase}`);
+    return {
+      leader: true,
+      phaseLeads: [lead],
+      workers: spec.workers.filter((worker) => worker.phase === args.phase),
+    };
+  }
+  const leads = new Set(spec.phase_leads.map((lead) => lead.id));
+  const workers = new Set(spec.workers.map((worker) => worker.id));
+  const selected = new Set(args.only || []);
+  if (selected.has(spec.project.name)) {
+    // leader selected
+  }
+  for (const id of selected) {
+    if (id !== spec.project.name && !leads.has(id) && !workers.has(id)) {
+      throw new Error(`unknown agent: ${id}`);
+    }
+  }
+  return {
+    leader: selected.has(spec.project.name),
+    phaseLeads: spec.phase_leads.filter((lead) => selected.has(lead.id)),
+    workers: spec.workers.filter((worker) => selected.has(worker.id)),
+  };
+}
+
+function generatedPolicies(spec) {
+  const out = [];
+  out.push(...spec.policies.shell);
+  out.push(...spec.policies.stack);
+  for (const server of spec.policies.mcp.deny_servers || []) {
+    out.push({ action: 'mcp.use', resource: server, effect: 'deny' });
+  }
+  for (const tool of spec.policies.mcp.deny_tools || []) {
+    out.push({ action: 'tool.use', resource: `${tool}:*`, effect: 'deny' });
+  }
+  for (const skill of spec.policies.skills.deny || []) {
+    out.push({ action: 'skill.use', resource: skill, effect: 'deny' });
+  }
+  return out;
+}
+
+function sortObject(value) {
+  if (Array.isArray(value)) return value.map(sortObject);
+  if (!lib.isPlainObject(value)) return value;
+  const out = {};
+  for (const key of Object.keys(value).sort()) out[key] = sortObject(value[key]);
+  return out;
+}
+
+function readExistingConfig() {
+  const file = path.join(ROOT, 'opencode.json');
+  if (!fs.existsSync(file)) return { config: {}, exists: false, file };
+  try {
+    return { config: JSON.parse(fs.readFileSync(file, 'utf8')), exists: true, file };
+  } catch (error) {
+    throw new Error(`invalid opencode.json: ${error.message}`);
+  }
+}
+
+function mergeConfig(spec, existing) {
+  const config = { ...existing };
+  config.$schema = config.$schema || 'https://opencode.ai/config.json';
+  if (!config.default_agent) {
+    config.default_agent = spec.project.name;
+  } else if (config.default_agent !== spec.project.name) {
+    console.warn(`warning: keeping existing default_agent=${config.default_agent}; expected ${spec.project.name}`);
+  }
+  const instructions = new Set(Array.isArray(config.instructions) ? config.instructions : []);
+  instructions.add(spec.project.instructions);
+  config.instructions = [...instructions];
+  config.experimental = { ...(config.experimental || {}), subagent_depth: 2 };
+  const sameRule = (left, right) => Boolean(
+    left && right
+    && left.action === right.action
+    && left.resource === right.resource
+    && left.effect === right.effect
+  );
+  const generatedPermissions = spec.base_permissions;
+  const generatedPolicyList = generatedPolicies(spec);
+  const existingPermissions = (Array.isArray(config.permissions) ? config.permissions : [])
+    .filter((rule) => !generatedPermissions.some((generated) => sameRule(rule, generated)));
+  const existingPolicies = (Array.isArray(config.policies) ? config.policies : [])
+    .filter((rule) => !generatedPolicyList.some((generated) => sameRule(rule, generated)));
+  const overlaps = (left, right) => {
+    if (!left || !right) return false;
+    if (left === right) return true;
+    if (left.endsWith('*') && right.startsWith(left.slice(0, -1))) return true;
+    if (right.endsWith('*') && left.startsWith(right.slice(0, -1))) return true;
+    return false;
+  };
+  for (const rule of existingPermissions) {
+    if (rule && rule.effect === 'allow') {
+      for (const deny of generatedPermissions) {
+        if (deny.effect === 'deny' && rule.action === deny.action && overlaps(rule.resource, deny.resource)) {
+          console.warn(`warning: existing permission allow may be superseded by generated deny: ${rule.action} ${rule.resource}`);
+        }
+      }
+    }
+  }
+  for (const rule of existingPolicies) {
+    if (rule && rule.effect === 'allow') {
+      for (const deny of generatedPolicyList) {
+        if (deny.effect === 'deny' && rule.action === deny.action && overlaps(rule.resource, deny.resource)) {
+          console.warn(`warning: existing policy allow may be superseded by generated deny: ${rule.action} ${rule.resource}`);
+        }
+      }
+    }
+  }
+  config.permissions = [...existingPermissions, ...generatedPermissions];
+  config.policies = [...existingPolicies, ...generatedPolicyList];
+  return config;
+}
+
+function writeJson(file, value) {
+  fs.writeFileSync(file, `${JSON.stringify(sortObject(value), null, 2)}\n`, 'utf8');
+}
+
+function manifestFor(root, agents) {
+  return agents
+    .map((agent) => {
+      const relative = path.join(agent.dir, `${agent.id}.md`);
+      const full = path.join(root, relative);
+      return { id: agent.id, path: relative, sha256: lib.sha256(fs.readFileSync(full)) };
+    })
+    .sort((a, b) => a.id.localeCompare(b.id));
+}
+
+function readManifest(root) {
+  const file = path.join(root, '.team-manifest.json');
+  if (!fs.existsSync(file)) return [];
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return [];
+  }
+}
+
+function prune(root, spec, selectedAll, args) {
+  if (!args.prune) return 0;
+  if (!selectedAll) throw new Error('--prune requires --all');
+  const previous = readManifest(root);
+  const keep = new Set(spec.workers.map((worker) => worker.id).concat(spec.phase_leads.map((lead) => lead.id), [spec.project.name]));
+  let removed = 0;
+  for (const item of previous) {
+    if (!item || !item.id || keep.has(item.id)) continue;
+    if (!String(item.path).endsWith('.md')) continue;
+    const full = path.join(root, item.path);
+    const agentsDir = path.join(root, spec.project.agents_dir);
+    if (!full.startsWith(`${agentsDir}${path.sep}`)) continue;
+    if (fs.existsSync(full)) {
+      fs.unlinkSync(full);
+      removed += 1;
+    }
+  }
+  return removed;
+}
+
+function main() {
+  const args = parseArgs(process.argv.slice(2));
+  const spec = lib.readYaml(YAML_PATH);
+  lib.validateSourceSpec(spec);
+  lib.validateInvariants(spec);
+
+  const selected = select(spec, args);
+  const selectedAll = args.all;
+  const agentsDir = spec.project.agents_dir;
+  const output = [];
+
+  if (selected.leader) {
+    output.push({ id: spec.project.name, dir: agentsDir, content: frontmatter(spec, { description: 'Leader', steps: spec.steps.leader }, 'leader') + leaderPrompt(spec, selected) });
+  }
+  for (const lead of selected.phaseLeads) {
+    output.push({ id: lead.id, dir: agentsDir, content: frontmatter(spec, lead, 'phase') + phasePrompt(spec, lead, selected) });
+  }
+  for (const worker of selected.workers) {
+    output.push({ id: worker.id, dir: agentsDir, content: frontmatter(spec, worker, 'worker') + workerPrompt(spec, worker) });
+  }
+
+  if (args.dryRun) {
+    for (const agent of output) console.log(`[dry-run] ${path.join(agent.dir, `${agent.id}.md`)} (${Buffer.byteLength(agent.content)} bytes)`);
+    console.log(`[dry-run] opencode.json (${1 + spec.phase_leads.length + spec.workers.length} agents)`);
+    return;
+  }
+
+  fs.mkdirSync(path.join(ROOT, agentsDir), { recursive: true });
+  for (const agent of output) {
+    const file = path.join(ROOT, agent.dir, `${agent.id}.md`);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, agent.content, 'utf8');
+    console.log(`wrote ${path.relative(ROOT, file)} (${Buffer.byteLength(agent.content)} bytes)`);
+  }
+
+  const existing = readExistingConfig();
+  const config = mergeConfig(spec, existing.config);
+  writeJson(existing.file, config);
+  console.log(`wrote ${path.relative(ROOT, existing.file)}`);
+
+  if (selectedAll) {
+    const removed = prune(ROOT, spec, selectedAll, args);
+    if (removed) console.log(`pruned ${removed} stale agent file(s)`);
+    const manifest = manifestFor(ROOT, spec.phase_leads.map((lead) => ({ id: lead.id, dir: agentsDir })).concat(spec.workers.map((worker) => ({ id: worker.id, dir: agentsDir })), [{ id: spec.project.name, dir: agentsDir }]));
+    fs.writeFileSync(MANIFEST_PATH, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+    console.log(`wrote ${path.relative(ROOT, MANIFEST_PATH)}`);
+  }
+
+  console.log(`selected: leader=${selected.leader ? 1 : 0} phase_leads=${selected.phaseLeads.length} workers=${selected.workers.length}`);
+}
+
+try {
+  main();
+} catch (error) {
+  console.error(`build-team: ${error.message}`);
+  process.exit(1);
+}

@@ -1,0 +1,43 @@
+# Tests
+
+## Static invariants
+
+```bash
+node --test tests/invariants.test.js
+```
+
+Covers the four packs and the validator guards: H5, H5b, H5c, F4, F6, V1,
+C2, F1 read_allow, R10, list expansion, and null commands.
+
+## Template bootstrap
+
+```bash
+mkdir -p /tmp/opencode/team-check
+node bin/init-team --name=app-entity --stack=generic --target=/tmp/opencode/team-check
+cd /tmp/opencode/team-check
+node bin/validate-team --files
+```
+
+Expected: 34 agents, 0 errors, 0 warnings. `--merge` on an existing project
+must create a `.team-backup/<timestamp>/` and preserve `.agent/team` state.
+
+## Live registration
+
+```bash
+cd /path/to/project
+node bin/validate-team --files --live
+```
+
+The live check first uses `/api/agent`. If the endpoint is empty for a fresh
+location, it verifies the agent files and creates a registration probe session
+for every managed agent with `opencode api --standalone`.
+
+## Fixtures
+
+- `fixtures/agents/policy-allow-shell.md` — an isolated agent that tries to
+  allow `rm -rf`; the project policy must still deny it.
+- `fixtures/mcp/mock.md` — guidance for a mock MCP server / tool deny test.
+
+## Reports
+
+See `reports/` for the app-entity, Laravel pack, and node fixture results.

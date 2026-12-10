@@ -1,0 +1,107 @@
+#!/usr/bin/env node
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const lib = require('./lib/team-lib');
+
+const ROOT = path.resolve(__dirname, '..');
+const YAML_PATH = path.join(ROOT, 'team', 'team.yaml');
+
+const EXCLUDED_SEGMENTS = new Set([
+  '.git', '.team-backup', '.agent', 'team', 'bin', 'node_modules', 'vendor',
+  'public/build', 'storage/logs', 'storage/app', 'bootstrap/cache', 'dist',
+]);
+
+const EXCLUDED_NAMES = [
+  /^\.env($|\.)/,
+  /\.key$/i,
+  /\.pem$/i,
+  /\.p12$/i,
+  /(^|\/)(id_rsa|id_dsa|id_ecdsa|id_ed25519)$/i,
+  /(^|\/)\.ssh(\/|$)/,
+  /\.sqlite$/i,
+  /\.sqlite3$/i,
+];
+
+function excluded(relative) {
+  const normalized = relative.split(path.sep).join('/');
+  for (const segment of EXCLUDED_SEGMENTS) {
+    if (normalized === segment || normalized.startsWith(`${segment}/`) || normalized.includes(`/${segment}/`)) return true;
+  }
+  return EXCLUDED_NAMES.some((pattern) => pattern.test(normalized));
+}
+
+function layerFor(relative) {
+  const top = relative.split(path.sep)[0];
+  const map = {
+    src: 'app', app: 'app', tests: 'tests', config: 'config', routes: 'routes',
+    resources: 'resources', database: 'database', docs: 'docs', deploy: 'deploy',
+  };
+  return map[top] || top;
+}
+
+function walk(root, relative, out) {
+  if (excluded(relative)) return;
+  const full = path.join(root, relative);
+  let stat;
+  try {
+    stat = fs.lstatSync(full);
+  } catch {
+    return;
+  }
+  if (stat.isSymbolicLink()) return;
+  if (stat.isDirectory()) {
+    for (const entry of fs.readdirSync(full, { withFileTypes: true })) {
+      walk(root, path.join(relative, entry.name), out);
+    }
+    return;
+  }
+  if (!stat.isFile()) return;
+  let buffer;
+  try {
+    buffer = fs.readFileSync(full);
+  } catch {
+    return;
+  }
+  const binary = buffer.includes(0);
+  const text = binary ? '' : buffer.toString('utf8');
+  const lines = text
+    ? text.replace(/\r\n/g, '\n').split('\n').length - (text.endsWith('\n') ? 1 : 0)
+    : 0;
+  out.push({
+    path: relative.split(path.sep).join('/'),
+    lines,
+    sha256: lib.sha256(buffer),
+    layer: layerFor(relative),
+  });
+}
+
+function main() {
+  const args = process.argv.slice(2);
+  if (args.includes('--help') || args.includes('-h')) {
+    console.log('Usage: bin/team-manifest [--json]');
+    console.log('Walks project.source_roots, excludes secrets/logs/SQLite, and prints path, lines, sha256, layer.');
+    return;
+  }
+  if (args.length && args[0] !== '--json') {
+    console.error(`team-manifest: unknown argument: ${args[0]}`);
+    process.exit(1);
+  }
+  const spec = lib.readYaml(YAML_PATH);
+  const roots = spec.project.source_roots || [];
+  const out = [];
+  for (const root of roots) {
+    const relative = root === '.' ? '' : root;
+    walk(ROOT, relative, out);
+  }
+  out.sort((a, b) => a.path.localeCompare(b.path));
+  console.log(JSON.stringify(out, null, 2));
+}
+
+try {
+  main();
+} catch (error) {
+  console.error(`team-manifest: ${error.message}`);
+  process.exit(1);
+}

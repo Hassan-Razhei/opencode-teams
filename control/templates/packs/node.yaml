@@ -1,0 +1,568 @@
+version: 1
+template_version: 2.2.0
+project:
+  name: app-entity
+  stack: node
+  root: .
+  state_dir: .agent/team
+  agents_dir: .opencode/agents
+  instructions: AGENTS.md
+  model: null
+  language: ar
+  source_roots:
+    - src
+    - tests
+    - public
+    - scripts
+commands:
+  test:
+    - npm run test:run
+  lint:
+    - npm run lint
+  static:
+    - npx --no-install tsc --noEmit
+  build:
+    - npm run build
+  deps:
+    - npm ls --depth=0
+  autoload: null
+  ops_read_only:
+    - git status*
+    - git diff*
+    - git log*
+    - git show*
+    - git branch --list*
+    - git branch --show-current*
+    - git rev-parse*
+  forbidden:
+    - rm *
+    - sudo*
+    - chmod*
+    - chown*
+    - git push*
+    - git reset*
+    - git clean*
+    - git checkout*
+    - git branch -d*
+    - git branch -D*
+    - git branch -m*
+    - git branch -M*
+    - git branch -c*
+    - git branch -C*
+    - git branch -f*
+    - deploy*
+    - composer install*
+    - composer require*
+    - composer update*
+    - composer remove*
+    - npm install*
+    - npm ci*
+    - npm update*
+    - npm add*
+    - npm uninstall*
+    - yarn add*
+    - yarn install*
+    - pnpm add*
+    - pnpm install*
+    - pip install*
+    - pip uninstall*
+    - bundle install*
+    - bundle add*
+    - cargo add*
+    - cargo install*
+    - go get*
+    - go install*
+    - gem install*
+shell_profiles:
+  none: []
+  read:
+    - "{{commands.static}}*"
+    - git status*
+    - git diff*
+    - git log*
+    - git rev-parse*
+  ops:
+    - "{{commands.ops_read_only}}"
+  runtime:
+    - "{{commands.ops_read_only}}"
+  manifest:
+    - bin/team-manifest*
+    - git ls-files*
+    - git status*
+  implement:
+    - "{{commands.test}}*"
+    - "{{commands.lint}}*"
+    - "{{commands.static}}*"
+    - "{{commands.build}}*"
+    - "{{commands.autoload}}*"
+    - git status*
+    - git diff*
+    - git log*
+  verify:
+    - "{{commands.test}}*"
+    - "{{commands.static}}*"
+    - "{{commands.build}}*"
+    - git status*
+    - git diff*
+    - git log*
+  static:
+    - "{{commands.static}}*"
+    - "{{commands.lint}}*"
+    - git status*
+    - git diff*
+  baseline:
+    - "{{commands.test}}*"
+    - "{{commands.static}}*"
+    - "{{commands.deps}}*"
+    - git status*
+    - git diff*
+    - git rev-parse*
+policies:
+  shell:
+    - action: tool.use
+      resource: shell:sudo *
+      effect: deny
+    - action: tool.use
+      resource: shell:rm -rf *
+      effect: deny
+    - action: tool.use
+      resource: shell:*>*
+      effect: deny
+    - action: tool.use
+      resource: shell:*--output=*
+      effect: deny
+    - action: tool.use
+      resource: shell:*--output *
+      effect: deny
+  stack: []
+  mcp:
+    deny_servers: []
+    deny_tools: []
+  skills:
+    deny:
+      - browser
+base_permissions:
+  - action: read
+    resource: "*.env"
+    effect: ask
+  - action: read
+    resource: "*.env.*"
+    effect: ask
+  - action: read
+    resource: "*.env.example"
+    effect: allow
+  - action: read
+    resource: "*.key"
+    effect: deny
+  - action: read
+    resource: "*.pem"
+    effect: deny
+  - action: read
+    resource: "*_rsa"
+    effect: deny
+  - action: read
+    resource: .ssh/**
+    effect: deny
+  - action: read
+    resource: "*/.ssh/**"
+    effect: deny
+  - action: read
+    resource: ~/.ssh/**
+    effect: deny
+  - action: read
+    resource: .git/objects/**
+    effect: deny
+skills:
+  leader: []
+  phase_lead: []
+  scanner: []
+  analyst: []
+  implementer: []
+  verifier: []
+  ops: []
+mcp:
+  allow: []
+  prefer: []
+steps:
+  leader: 120
+  phase_lead: 100
+  scanner: 90
+  analyst: 70
+  implementer: 80
+  verifier: 50
+  ops: 30
+model_profiles:
+  leader: null
+  phase_lead: null
+  scanner: null
+  analyst: null
+  implementer: null
+  verifier: null
+  ops: null
+guidance:
+  small:
+    workers: 3
+    waves: 1
+  medium:
+    workers: 6
+    waves: 2
+  large:
+    workers: 12
+    waves: 3
+  audit:
+    workers: 34
+    waves: 5
+phase_leads:
+  - id: team-lead-discovery
+    phase: discovery
+    prefix: team-discovery-
+    board: board-discovery.md
+    steps: 90
+    description: Leads discovery scanners; manifest, flows, routes, DB, runtime, tests, baseline
+  - id: team-lead-analysis
+    phase: analysis
+    prefix: team-analysis-
+    board: board-analysis.md
+    steps: 100
+    description: Leads domain analysis; dedupe + summary
+  - id: team-lead-specialists
+    phase: specialists
+    prefix: team-specialist-
+    board: board-specialists.md
+    steps: 90
+    description: Leads cross-cutting specialists
+  - id: team-lead-implementation
+    phase: implementation
+    prefix: team-impl-
+    board: board-implementation.md
+    steps: 120
+    description: Leads sequential implementation + integration
+  - id: team-lead-verification
+    phase: verification
+    prefix: team-verify-
+    board: board-verification.md
+    steps: 80
+    description: Leads independent verification
+workers:
+  - id: team-discovery-architecture
+    phase: discovery
+    kind: scanner
+    shell_profile: manifest
+    steps: 90
+    description: Full inventory + coverage manifest
+    scope:
+      - src/**
+      - tests/**
+      - config/**
+      - routes/**
+      - resources/**
+      - database/**
+    writes_state:
+      - .agent/team/manifest.md
+    special_focus: "Every file once: path, line count, hash, layer, owner. Use bin/team-manifest."
+  - id: team-discovery-flows
+    phase: discovery
+    kind: scanner
+    shell_profile: read
+    steps: 80
+    description: Trace critical flows end to end
+    scope:
+      - src/**
+      - routes/**
+    writes_state:
+      - .agent/team/flows.md
+    special_focus: Entry → persistence → response; mark critical.
+  - id: team-discovery-routes
+    phase: discovery
+    kind: scanner
+    shell_profile: runtime
+    steps: 60
+    description: Routes → handlers/middleware/requests
+    scope:
+      - routes/**
+      - src/**
+    special_focus: Orphan/dead routes, missing middleware/authz.
+  - id: team-discovery-db
+    phase: discovery
+    kind: scanner
+    shell_profile: read
+    steps: 60
+    description: Schema/migrations/relations/indexes/casts
+    scope:
+      - database/**
+      - src/**
+    special_focus: Missing index/FK, mismatched casts, destructive migrations.
+  - id: team-discovery-runtime
+    phase: discovery
+    kind: scanner
+    shell_profile: ops
+    steps: 50
+    description: Runtime behavior not obvious from files
+    scope:
+      - config/**
+      - src/**
+      - storage/logs/**
+    read_allow:
+      - storage/logs/**
+    special_focus: Allowed diagnostics only (`queue:failed`/`route:list`); registrations, schedules, failed jobs, logs. Redact secrets.
+  - id: team-discovery-tests
+    phase: discovery
+    kind: scanner
+    shell_profile: read
+    steps: 50
+    description: Inventory tests + coverage gaps
+    scope:
+      - tests/**
+    special_focus: Map tests→behavior; untested critical paths.
+  - id: team-discovery-baseline
+    phase: discovery
+    kind: scanner
+    shell_profile: baseline
+    steps: 60
+    description: git/test/static/dependency/env baseline
+    scope:
+      - .
+    writes_state:
+      - .agent/team/baseline.md
+    special_focus: Commit, branch, dirty, deps, test/static baseline.
+  - id: team-analysis-backend
+    phase: analysis
+    kind: analyst
+    shell_profile: read
+    steps: 70
+    description: Backend boundaries/data flow
+    scope:
+      - src/**
+    special_focus: Correctness, authz, transactions, error handling, coupling.
+  - id: team-analysis-frontend
+    phase: analysis
+    kind: analyst
+    shell_profile: read
+    steps: 70
+    description: Frontend pages/components/state/API
+    scope:
+      - resources/**
+      - src/**
+    special_focus: Contracts, loading/error, a11y, duplication.
+  - id: team-analysis-data
+    phase: analysis
+    kind: analyst
+    shell_profile: read
+    steps: 60
+    description: Models/schema alignment/integrity
+    scope:
+      - src/**
+      - database/**
+    special_focus: Relations, casts, indexes, orphans, destructive writes.
+  - id: team-analysis-ai
+    phase: analysis
+    kind: analyst
+    shell_profile: read
+    steps: 70
+    description: AI adapters/tools/prompts/RAG/cost
+    scope:
+      - src/**
+    special_focus: Tool authz, data exposure, prompt safety, cost, eval.
+  - id: team-specialist-security
+    phase: specialists
+    kind: analyst
+    shell_profile: read
+    steps: 70
+    description: authn/authz/validation/secrets/uploads/injection
+    scope:
+      - src/**
+      - routes/**
+      - config/**
+    special_focus: Authz on writes, mass assignment, uploads, injection, CSRF/XSS, secrets.
+  - id: team-specialist-performance
+    phase: specialists
+    kind: analyst
+    shell_profile: read
+    steps: 60
+    description: Query performance/indexes/caching
+    scope:
+      - src/**
+      - database/**
+    special_focus: N+1, missing indexes, unbounded queries, caching, queues.
+  - id: team-specialist-static
+    phase: specialists
+    kind: analyst
+    shell_profile: static
+    steps: 50
+    description: Static-analysis/style health (backend+frontend)
+    scope:
+      - src/**
+      - tests/**
+      - resources/**
+    special_focus: Static findings across all layers using the configured lint/static commands; type errors, dead code, unused imports, duplication.
+  - id: team-specialist-legacy
+    phase: specialists
+    kind: analyst
+    shell_profile: read
+    steps: 50
+    description: Deprecated patterns/upgrade risk
+    scope:
+      - src/**
+    special_focus: Legacy helpers, abandoned paths, convention drift, upgrade blockers.
+  - id: team-specialist-data-integrity
+    phase: specialists
+    kind: analyst
+    shell_profile: read
+    steps: 50
+    description: Schema/model integrity
+    scope:
+      - database/**
+      - src/**
+    special_focus: Missing FKs, orphans, mismatched casts, models without tables.
+  - id: team-specialist-ai-safety
+    phase: specialists
+    kind: analyst
+    shell_profile: read
+    steps: 60
+    description: AI tool authz/prompt safety
+    scope:
+      - src/**
+      - routes/**
+    special_focus: Write-capable tools, prompt injection, leakage, cost, RAG eval.
+  - id: team-specialist-observability
+    phase: specialists
+    kind: analyst
+    shell_profile: ops
+    steps: 50
+    description: Logs/metrics/queue failures/health
+    scope:
+      - src/**
+      - config/**
+      - storage/logs/**
+    read_allow:
+      - storage/logs/**
+    special_focus: Silent failures, missing/noisy logs, failed jobs (`queue:failed`), alerting gaps. **Redact secrets/PII** من اللوغات في التقرير.
+  - id: team-impl-backend
+    phase: implementation
+    kind: implementer
+    shell_profile: implement
+    steps: 80
+    description: Backend changes
+    scope:
+      - src/**
+    deny_scope:
+      - tests/**
+    special_focus: Read before edit; edit owned files; add/update tests for behavior.
+  - id: team-impl-frontend
+    phase: implementation
+    kind: implementer
+    shell_profile: implement
+    steps: 70
+    description: Frontend changes
+    scope:
+      - resources/**
+      - src/**
+    special_focus: Preserve contracts and loading/error states.
+  - id: team-impl-db
+    phase: implementation
+    kind: implementer
+    shell_profile: implement
+    steps: 60
+    description: Migrations/factories/seeders (files only; never run them)
+    scope:
+      - database/**
+    special_focus: Reversible; preserve column attrs; never run destructive migrations.
+  - id: team-impl-tests
+    phase: implementation
+    kind: implementer
+    shell_profile: implement
+    steps: 70
+    description: Tests for changed behavior
+    scope:
+      - tests/**
+    special_focus: Cover changed behavior + failure modes; never delete tests without approval.
+  - id: team-impl-integration
+    phase: implementation
+    kind: implementer
+    shell_profile: implement
+    steps: 80
+    description: Integrate, resolve conflicts, green tree
+    scope:
+      - src/**
+      - resources/**
+      - database/**
+      - tests/**
+      - routes/**
+    special_focus: After implementers; reconcile overlaps; run combined tests.
+  - id: team-impl-docs
+    phase: implementation
+    kind: implementer
+    shell_profile: none
+    steps: 40
+    description: Requested documentation
+    scope:
+      - docs/**
+    special_focus: Only when requested; summarize verified findings; no code edits.
+  - id: team-verify-reviewer
+    phase: verification
+    kind: verifier
+    shell_profile: verify
+    steps: 50
+    description: Review diff
+    scope:
+      - src/**
+      - resources/**
+      - database/**
+      - tests/**
+      - routes/**
+    special_focus: Changed behavior + blast radius; cite file:line; no edits.
+  - id: team-verify-runner
+    phase: verification
+    kind: verifier
+    shell_profile: verify
+    steps: 40
+    description: Run test/static/build
+    scope:
+      - tests/**
+      - src/**
+      - resources/**
+    special_focus: Narrow→broad; report command, exit code, first failure.
+  - id: team-verify-coverage
+    phase: verification
+    kind: verifier
+    shell_profile: none
+    steps: 50
+    description: Reconcile coverage vs evidence
+    scope:
+      - .agent/team/**
+    special_focus: Sample 15%; verify ranges/hashes/claims; flag unsupported.
+  - id: team-verify-ops
+    phase: verification
+    kind: ops
+    shell_profile: ops
+    steps: 30
+    description: Read-only ops runner
+    scope:
+      - .
+    special_focus: Allowed commands only; else COMMAND REQUEST; prefer MCP/file tools.
+shared_subagents:
+  - team-verify-ops
+fast_path:
+  - team-discovery-baseline
+  - team-analysis-backend
+  - team-impl-backend
+  - team-impl-tests
+  - team-verify-runner
+  - team-verify-ops
+routing:
+  examples:
+    - request: راجع الأمان
+      agents:
+        - team-specialist-security
+        - team-discovery-routes
+    - request: حلّل المشروع بالكامل
+      agents:
+        - team-lead-discovery
+        - team-lead-analysis
+        - team-lead-specialists
+    - request: أصلح خطأ
+      agents:
+        - team-analysis-backend
+        - team-impl-backend
+        - team-impl-tests
+        - team-verify-runner

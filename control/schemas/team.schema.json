@@ -1,0 +1,267 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "OpenCode Team Specification",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "template_version",
+    "project",
+    "commands",
+    "shell_profiles",
+    "policies",
+    "base_permissions",
+    "skills",
+    "mcp",
+    "steps",
+    "model_profiles",
+    "guidance",
+    "phase_leads",
+    "workers",
+    "shared_subagents",
+    "fast_path",
+    "routing"
+  ],
+  "properties": {
+    "version": { "const": 1 },
+    "template_version": { "type": "string", "minLength": 1 },
+    "project": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "stack", "root", "state_dir", "agents_dir", "instructions", "model", "language", "source_roots"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$" },
+        "stack": { "enum": ["generic", "node", "python", "laravel"] },
+        "root": { "type": "string", "minLength": 1 },
+        "state_dir": { "type": "string", "minLength": 1 },
+        "agents_dir": { "type": "string", "minLength": 1 },
+        "instructions": { "type": "string", "minLength": 1 },
+        "model": { "type": ["string", "null"] },
+        "language": { "type": "string", "minLength": 1 },
+        "source_roots": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "commands": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["test", "lint", "static", "build", "deps", "autoload", "ops_read_only", "forbidden"],
+      "properties": {
+        "test": { "$ref": "#/definitions/commandValue" },
+        "lint": { "$ref": "#/definitions/commandValue" },
+        "static": { "$ref": "#/definitions/commandValue" },
+        "build": { "$ref": "#/definitions/commandValue" },
+        "deps": { "$ref": "#/definitions/commandValue" },
+        "autoload": { "$ref": "#/definitions/commandValue" },
+        "ops_read_only": { "$ref": "#/definitions/stringList" },
+        "forbidden": { "$ref": "#/definitions/stringList" }
+      }
+    },
+    "shell_profiles": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": { "type": "string", "minLength": 1 }
+      }
+    },
+    "policies": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["shell", "stack", "mcp", "skills"],
+      "properties": {
+        "shell": { "type": "array", "items": { "$ref": "#/definitions/policyRule" } },
+        "stack": { "type": "array", "items": { "$ref": "#/definitions/policyRule" } },
+        "mcp": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["deny_servers", "deny_tools"],
+          "properties": {
+            "deny_servers": { "$ref": "#/definitions/stringList" },
+            "deny_tools": { "$ref": "#/definitions/stringList" }
+          }
+        },
+        "skills": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["deny"],
+          "properties": {
+            "deny": { "$ref": "#/definitions/stringList" }
+          }
+        }
+      }
+    },
+    "base_permissions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["action", "resource", "effect"],
+        "properties": {
+          "action": { "type": "string", "minLength": 1 },
+          "resource": { "type": "string", "minLength": 1 },
+          "effect": { "enum": ["allow", "deny", "ask"] }
+        }
+      }
+    },
+    "skills": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["leader", "phase_lead", "scanner", "analyst", "implementer", "verifier", "ops"],
+      "properties": {
+        "leader": { "$ref": "#/definitions/stringList" },
+        "phase_lead": { "$ref": "#/definitions/stringList" },
+        "scanner": { "$ref": "#/definitions/stringList" },
+        "analyst": { "$ref": "#/definitions/stringList" },
+        "implementer": { "$ref": "#/definitions/stringList" },
+        "verifier": { "$ref": "#/definitions/stringList" },
+        "ops": { "$ref": "#/definitions/stringList" }
+      }
+    },
+    "mcp": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["allow", "prefer"],
+      "properties": {
+        "allow": { "$ref": "#/definitions/stringList" },
+        "prefer": { "$ref": "#/definitions/stringList" }
+      }
+    },
+    "steps": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["leader", "phase_lead", "scanner", "analyst", "implementer", "verifier", "ops"],
+      "properties": {
+        "leader": { "type": "integer", "minimum": 1 },
+        "phase_lead": { "type": "integer", "minimum": 1 },
+        "scanner": { "type": "integer", "minimum": 1 },
+        "analyst": { "type": "integer", "minimum": 1 },
+        "implementer": { "type": "integer", "minimum": 1 },
+        "verifier": { "type": "integer", "minimum": 1 },
+        "ops": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "model_profiles": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["leader", "phase_lead", "scanner", "analyst", "implementer", "verifier", "ops"],
+      "properties": {
+        "leader": { "type": ["string", "null"] },
+        "phase_lead": { "type": ["string", "null"] },
+        "scanner": { "type": ["string", "null"] },
+        "analyst": { "type": ["string", "null"] },
+        "implementer": { "type": ["string", "null"] },
+        "verifier": { "type": ["string", "null"] },
+        "ops": { "type": ["string", "null"] }
+      }
+    },
+    "guidance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["small", "medium", "large", "audit"],
+      "properties": {
+        "small": { "$ref": "#/definitions/guidanceBucket" },
+        "medium": { "$ref": "#/definitions/guidanceBucket" },
+        "large": { "$ref": "#/definitions/guidanceBucket" },
+        "audit": { "$ref": "#/definitions/guidanceBucket" }
+      }
+    },
+    "phase_leads": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/definitions/phaseLead" }
+    },
+    "workers": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/definitions/worker" }
+    },
+    "shared_subagents": { "$ref": "#/definitions/stringList" },
+    "fast_path": { "$ref": "#/definitions/stringList" },
+    "routing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["examples"],
+      "properties": {
+        "examples": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["request", "agents"],
+            "properties": {
+              "request": { "type": "string", "minLength": 1 },
+              "agents": { "$ref": "#/definitions/stringList" }
+            }
+          }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "commandValue": {
+      "oneOf": [
+        { "type": "string", "minLength": 1 },
+        { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+        { "type": "null" }
+      ]
+    },
+    "stringList": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "policyRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action", "resource", "effect"],
+      "properties": {
+        "action": { "type": "string", "minLength": 1 },
+        "resource": { "type": "string", "minLength": 1 },
+        "effect": { "enum": ["allow", "deny"] }
+      }
+    },
+    "guidanceBucket": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["workers", "waves"],
+      "properties": {
+        "workers": { "type": "integer", "minimum": 1 },
+        "waves": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "phaseLead": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "phase", "prefix", "board", "steps", "description"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "phase": { "type": "string", "minLength": 1 },
+        "prefix": { "type": "string", "minLength": 1 },
+        "board": { "type": "string", "minLength": 1 },
+        "steps": { "type": "integer", "minimum": 1 },
+        "description": { "type": "string", "minLength": 1 }
+      }
+    },
+    "worker": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "phase", "kind", "shell_profile", "steps", "description", "scope"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "phase": { "type": "string", "minLength": 1 },
+        "kind": { "enum": ["scanner", "analyst", "implementer", "verifier", "ops"] },
+        "shell_profile": { "type": "string", "minLength": 1 },
+        "steps": { "type": "integer", "minimum": 1 },
+        "description": { "type": "string", "minLength": 1 },
+        "scope": { "$ref": "#/definitions/stringList" },
+        "deny_scope": { "$ref": "#/definitions/stringList" },
+        "writes_state": { "$ref": "#/definitions/stringList" },
+        "read_allow": { "$ref": "#/definitions/stringList" },
+        "special_focus": { "type": "string" },
+        "model": { "type": ["string", "null"] }
+      }
+    }
+  }
+}

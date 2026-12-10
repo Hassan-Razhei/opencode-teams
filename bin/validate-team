@@ -1,0 +1,449 @@
+#!/usr/bin/env node
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const { execFileSync } = require('child_process');
+const lib = require('./lib/team-lib');
+
+const ROOT = path.resolve(__dirname, '..');
+const YAML_PATH = path.join(ROOT, 'team', 'team.yaml');
+const PROMPTS_DIR = path.join(ROOT, 'team', 'control', 'prompts');
+const MANIFEST_PATH = path.join(ROOT, '.team-manifest.json');
+const CONFIG_PATH = path.join(ROOT, 'opencode.json');
+
+const errors = [];
+const warnings = [];
+
+function error(message) { errors.push(message); }
+function warn(message) { warnings.push(message); }
+
+function parseArgs(argv) {
+  const args = { files: false, only: null, live: false };
+  for (const arg of argv) {
+    if (arg === '--files') args.files = true;
+    else if (arg === '--live') args.live = true;
+    else if (arg.startsWith('--only=')) args.only = arg.slice(7).split(',').map((s) => s.trim()).filter(Boolean);
+    else if (arg === '--help' || arg === '-h') {
+      console.log('Usage: bin/validate-team [--files] [--only=id1,id2] [--live]');
+      process.exit(0);
+    } else error(`unknown argument: ${arg}`);
+  }
+  return args;
+}
+
+function checkPromptsLeakage(spec) {
+  const prohibited = /app-entity|laravel|artisan|phpstan|\bpint\b|php artisan|composer|vendor\/bin|npm|laravel-boost/i;
+  if (!fs.existsSync(PROMPTS_DIR)) {
+    error(`missing prompts directory: ${path.relative(ROOT, PROMPTS_DIR)}`);
+    return;
+  }
+  for (const file of fs.readdirSync(PROMPTS_DIR)) {
+    if (!file.endsWith('.md')) continue;
+    const text = fs.readFileSync(path.join(PROMPTS_DIR, file), 'utf8');
+    const match = text.match(prohibited);
+    if (match) error(`C3: prompt ${file} leaks stack/project term: ${match[0]}`);
+  }
+}
+
+function checkGeneratedLeakage(spec) {
+  if (spec.project.stack === 'laravel') return;
+  const base = 'laravel|artisan|phpstan|\\bpint\\b|php artisan|composer|vendor\\/bin|laravel-boost';
+  const prohibited = new RegExp(spec.project.stack === 'generic' ? `${base}|npm` : base, 'i');
+  const agentsDir = path.join(ROOT, spec.project.agents_dir);
+  if (!fs.existsSync(agentsDir)) return;
+  for (const file of fs.readdirSync(agentsDir)) {
+    if (!file.endsWith('.md')) continue;
+    const text = fs.readFileSync(path.join(agentsDir, file), 'utf8');
+    const match = text.match(prohibited);
+    if (match) error(`C3: generated agent ${file} leaks stack/project term: ${match[0]}`);
+  }
+}
+
+function parseFrontmatter(file) {
+  const text = fs.readFileSync(file, 'utf8');
+  if (!text.startsWith('---\n')) {
+    error(`${path.relative(ROOT, file)}: missing frontmatter`);
+    return null;
+  }
+  const end = text.indexOf('\n---\n', 4);
+  if (end === -1) {
+    error(`${path.relative(ROOT, file)}: unterminated frontmatter`);
+    return null;
+  }
+  try {
+    return lib.requireYaml().load(text.slice(4, end));
+  } catch (parseError) {
+    error(`${path.relative(ROOT, file)}: invalid frontmatter YAML: ${parseError.message}`);
+    return null;
+  }
+}
+
+function rules(permissions, action) {
+  return (permissions || []).filter((rule) => rule.action === action);
+}
+
+function has(permissions, action, resource, effect) {
+  return rules(permissions, action).some((rule) => rule.resource === resource && rule.effect === effect);
+}
+
+function hasAllow(permissions, action, resource) {
+  return has(permissions, action, resource, 'allow');
+}
+
+function hasAllowPrefix(permissions, action, prefix) {
+  return rules(permissions, action).some((rule) => rule.effect === 'allow' && rule.resource === `${prefix}*`);
+}
+
+function broadEdit(permissions) {
+  return rules(permissions, 'edit').some((rule) => rule.effect === 'allow' && (rule.resource === '*' || rule.resource === '**'));
+}
+
+function validateCommon(id, data) {
+  if (!data || typeof data !== 'object') return;
+  if (data.name !== undefined) error(`${id}: frontmatter name is not allowed (C4; file name is the id)`);
+  if (!data.description || typeof data.description !== 'string') error(`${id}: missing description`);
+  if (!Number.isInteger(data.steps) || data.steps <= 0) error(`${id}: invalid steps`);
+  if (!Array.isArray(data.permissions)) {
+    error(`${id}: permissions must be a list`);
+    return;
+  }
+  const first = data.permissions[0];
+  if (!first || first.action !== '*' || first.resource !== '*' || first.effect !== 'deny') {
+    error(`${id}: first permission must be * deny (got ${JSON.stringify(first)})`);
+  }
+  if (!has(data.permissions, 'execute', '*', 'deny')) error(`${id}: missing execute deny *`);
+  if (!has(data.permissions, 'read', '*.env', 'deny')) error(`${id}: missing .env read deny`);
+  if (!has(data.permissions, 'read', '*.env.example', 'allow')) error(`${id}: missing .env.example read allow`);
+  if (!has(data.permissions, 'read', 'storage/logs/**', 'deny')) error(`${id}: missing storage/logs read deny`);
+  if (!has(data.permissions, 'read', 'database/*.sqlite', 'deny')) error(`${id}: missing SQLite read deny`);
+  if (!has(data.permissions, 'external_directory', '*', 'deny')) error(`${id}: missing external_directory deny`);
+  if (broadEdit(data.permissions)) error(`${id}: broad edit allow is not allowed`);
+  if (rules(data.permissions, 'skill').some((rule) => rule.effect === 'allow' && rule.resource === '*')) {
+    error(`${id}: skill * allow is not allowed`);
+  }
+  if (rules(data.permissions, 'shell').some((rule) => rule.effect === 'allow' && rule.resource === '*')) {
+    error(`${id}: shell * allow is not allowed`);
+  }
+}
+
+function validateLeader(spec, data) {
+  validateCommon(spec.project.name, data);
+  if (data.mode !== 'primary') error(`${spec.project.name}: mode must be primary`);
+  if (data.permissions.some((rule) => rule.action === 'shell' && rule.effect === 'allow')) {
+    error(`${spec.project.name}: leader must not have shell`);
+  }
+  if (rules(data.permissions, 'question').some((rule) => rule.effect === 'deny')) {
+    error(`${spec.project.name}: leader question must be allowed`);
+  }
+  const allowedSubagents = new Set([
+    ...spec.phase_leads.map((lead) => lead.id),
+    ...spec.fast_path,
+    ...spec.shared_subagents,
+  ]);
+  for (const rule of rules(data.permissions, 'subagent')) {
+    if (rule.effect === 'allow' && !allowedSubagents.has(rule.resource)) {
+      error(`${spec.project.name}: unexpected subagent allow ${rule.resource}`);
+    }
+  }
+  for (const id of allowedSubagents) {
+    if (!hasAllow(data.permissions, 'subagent', id)) error(`${spec.project.name}: missing subagent allow ${id}`);
+  }
+  if (!hasAllow(data.permissions, 'edit', `${spec.project.state_dir}/task.md`)) error(`${spec.project.name}: missing task edit allow`);
+  if (!hasAllow(data.permissions, 'edit', `${spec.project.state_dir}/board.md`)) error(`${spec.project.name}: missing board edit allow`);
+  if (!hasAllow(data.permissions, 'edit', `${spec.project.state_dir}/decisions.md`)) error(`${spec.project.name}: missing decisions edit allow`);
+  if (!hasAllow(data.permissions, 'edit', `${spec.project.state_dir}/final-report.md`)) error(`${spec.project.name}: missing final-report edit allow`);
+  for (const rule of rules(data.permissions, 'edit')) {
+    if (rule.effect !== 'allow') continue;
+    const allowed = ['task.md', 'board.md', 'decisions.md', 'final-report.md'].map((file) => `${spec.project.state_dir}/${file}`);
+    if (!allowed.includes(rule.resource)) error(`${spec.project.name}: unexpected leader edit allow ${rule.resource}`);
+  }
+}
+
+function validatePhase(spec, lead, data) {
+  validateCommon(lead.id, data);
+  if (data.mode !== 'subagent') error(`${lead.id}: mode must be subagent`);
+  if (!hasAllowPrefix(data.permissions, 'subagent', lead.prefix)) error(`${lead.id}: missing subagent allow ${lead.prefix}*`);
+  for (const id of spec.shared_subagents) {
+    if (!hasAllow(data.permissions, 'subagent', id)) error(`${lead.id}: missing shared subagent allow ${id}`);
+  }
+  if (data.permissions.some((rule) => rule.action === 'shell' && rule.effect === 'allow')) {
+    error(`${lead.id}: phase lead must not have shell`);
+  }
+  if (!hasAllow(data.permissions, 'edit', `${spec.project.state_dir}/${lead.board}`)) error(`${lead.id}: missing board edit allow`);
+  if (!hasAllow(data.permissions, 'edit', `${spec.project.state_dir}/reports/${lead.phase}/**`)) error(`${lead.id}: missing report edit allow`);
+  for (const rule of rules(data.permissions, 'edit')) {
+    if (rule.effect !== 'allow') continue;
+    const allowed = [`${spec.project.state_dir}/${lead.board}`, `${spec.project.state_dir}/reports/${lead.phase}/**`];
+    if (!allowed.includes(rule.resource)) error(`${lead.id}: unexpected phase edit allow ${rule.resource}`);
+  }
+}
+
+function validateWorker(spec, worker, data, profiles) {
+  validateCommon(worker.id, data);
+  if (data.mode !== 'subagent') error(`${worker.id}: mode must be subagent`);
+  if (rules(data.permissions, 'subagent').some((rule) => rule.effect === 'allow')) {
+    error(`${worker.id}: workers must not launch subagents`);
+  }
+  const profile = worker.shell_profile || 'none';
+  const allowedShell = new Set(profiles[profile] || []);
+  for (const rule of rules(data.permissions, 'shell')) {
+    if (rule.effect === 'allow' && !allowedShell.has(rule.resource)) {
+      error(`${worker.id}: shell allow not in profile ${profile}: ${rule.resource}`);
+    }
+  }
+  for (const command of allowedShell) {
+    if (!hasAllow(data.permissions, 'shell', command)) error(`${worker.id}: missing shell allow ${command}`);
+  }
+  for (const tool of spec.mcp.allow) {
+    if (!hasAllow(data.permissions, tool, '*')) error(`${worker.id}: missing MCP allow ${tool}`);
+  }
+  const skillKey = worker.kind;
+  for (const skill of spec.skills[skillKey]) {
+    if (!hasAllow(data.permissions, 'skill', skill)) error(`${worker.id}: missing skill allow ${skill}`);
+  }
+  if (!hasAllow(data.permissions, 'edit', `${spec.project.state_dir}/reports/${worker.phase}/**`)) {
+    error(`${worker.id}: missing report edit allow`);
+  }
+  const allowedEdits = new Set([
+    `${spec.project.state_dir}/reports/${worker.phase}/**`,
+    ...(worker.writes_state || []),
+    ...(worker.kind === 'implementer' ? worker.scope : []),
+  ]);
+  for (const rule of rules(data.permissions, 'edit')) {
+    if (rule.effect !== 'allow') continue;
+    if (!allowedEdits.has(rule.resource)) error(`${worker.id}: unexpected edit allow ${rule.resource}`);
+  }
+  if (worker.kind === 'implementer') {
+    for (const scope of worker.scope) {
+      if (!hasAllow(data.permissions, 'edit', scope)) error(`${worker.id}: missing implementer edit allow ${scope}`);
+    }
+  }
+  const logsDeny = data.permissions.findIndex((rule) => rule.action === 'read' && rule.resource === 'storage/logs/**' && rule.effect === 'deny');
+  const sqliteDeny = data.permissions.findIndex((rule) => rule.action === 'read' && rule.resource === 'database/*.sqlite' && rule.effect === 'deny');
+  const lastDeny = Math.max(logsDeny, sqliteDeny);
+  for (const resource of worker.read_allow || []) {
+    if (!hasAllow(data.permissions, 'read', resource)) error(`${worker.id}: missing read_allow ${resource}`);
+    const allowIndex = data.permissions.findIndex((rule) => rule.action === 'read' && rule.resource === resource && rule.effect === 'allow');
+    if (allowIndex < lastDeny) error(`${worker.id}: read_allow ${resource} must come after the logs/SQLite denies`);
+  }
+}
+
+function validateFiles(spec, args) {
+  const agentsDir = path.join(ROOT, spec.project.agents_dir);
+  const profiles = lib.expandProfiles(spec);
+  const all = [
+    { kind: 'leader', id: spec.project.name, file: path.join(agentsDir, `${spec.project.name}.md`) },
+    ...spec.phase_leads.map((lead) => ({ kind: 'phase', id: lead.id, file: path.join(agentsDir, `${lead.id}.md`), lead })),
+    ...spec.workers.map((worker) => ({ kind: 'worker', id: worker.id, file: path.join(agentsDir, `${worker.id}.md`), worker })),
+  ];
+  let selected = all;
+  if (args.only) {
+    const ids = new Set(args.only);
+    selected = all.filter((agent) => ids.has(agent.id));
+    for (const id of ids) {
+      if (!all.some((agent) => agent.id === id)) error(`unknown agent for --only: ${id}`);
+    }
+  }
+  for (const agent of selected) {
+    if (!fs.existsSync(agent.file)) {
+      error(`missing generated file: ${path.relative(ROOT, agent.file)}`);
+      continue;
+    }
+    const data = parseFrontmatter(agent.file);
+    if (!data) continue;
+    if (agent.kind === 'leader') validateLeader(spec, data);
+    else if (agent.kind === 'phase') validatePhase(spec, agent.lead, data);
+    else validateWorker(spec, agent.worker, data, profiles);
+  }
+  return all;
+}
+
+function validateManifest(spec, all) {
+  if (!fs.existsSync(MANIFEST_PATH)) {
+    error('missing .team-manifest.json (run bin/build-team --all)');
+    return;
+  }
+  let manifest;
+  try {
+    manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
+  } catch (parseError) {
+    error(`.team-manifest.json is invalid: ${parseError.message}`);
+    return;
+  }
+  if (!Array.isArray(manifest)) {
+    error('.team-manifest.json must be an array');
+    return;
+  }
+  const byId = new Map(manifest.map((item) => [item.id, item]));
+  for (const agent of all) {
+    const item = byId.get(agent.id);
+    if (!item) {
+      error(`manifest missing agent: ${agent.id}`);
+      continue;
+    }
+    const full = path.join(ROOT, item.path);
+    if (!fs.existsSync(full)) {
+      error(`manifest path missing: ${item.path}`);
+      continue;
+    }
+    const digest = lib.sha256(fs.readFileSync(full));
+    if (digest !== item.sha256) error(`manifest hash mismatch: ${agent.id}`);
+    if (!String(item.path).startsWith(`${spec.project.agents_dir}${path.sep}`)) {
+      error(`manifest path is outside agents dir: ${item.path}`);
+    }
+  }
+}
+
+function mergePolicies(spec) {
+  const out = [...spec.policies.shell, ...spec.policies.stack];
+  for (const server of spec.policies.mcp.deny_servers) out.push({ action: 'mcp.use', resource: server, effect: 'deny' });
+  for (const tool of spec.policies.mcp.deny_tools) out.push({ action: 'tool.use', resource: `${tool}:*`, effect: 'deny' });
+  for (const skill of spec.policies.skills.deny) out.push({ action: 'skill.use', resource: skill, effect: 'deny' });
+  return out;
+}
+
+function validateConfig(spec) {
+  if (!fs.existsSync(CONFIG_PATH)) {
+    error('missing opencode.json (run bin/build-team --all)');
+    return;
+  }
+  let config;
+  try {
+    config = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
+  } catch (parseError) {
+    error(`opencode.json is invalid: ${parseError.message}`);
+    return;
+  }
+  const depth = config.experimental && config.experimental.subagent_depth;
+  if (depth === undefined) error('opencode.json: experimental.subagent_depth is required (default 1 blocks phase leads)');
+  else if (!Number.isInteger(depth) || depth < 2) error(`opencode.json: experimental.subagent_depth must be >= 2 (got ${depth})`);
+  if (config.subagent_depth !== undefined) warn('opencode.json: top-level subagent_depth is deprecated');
+  if (config.default_agent !== spec.project.name) {
+    error(`opencode.json: default_agent must be ${spec.project.name} (got ${config.default_agent})`);
+  }
+  const instructions = Array.isArray(config.instructions) ? config.instructions : [];
+  if (!instructions.includes(spec.project.instructions)) {
+    error(`opencode.json: instructions must include ${spec.project.instructions}`);
+  }
+  if (!Array.isArray(config.permissions)) error('opencode.json: permissions must be an array');
+  if (!Array.isArray(config.policies)) error('opencode.json: policies must be an array');
+
+  const serialized = JSON.stringify(config.policies || []);
+  if (/\b(composer|npm|git push|migrate|seeds|install|require|update|remove)\b/.test(serialized)) {
+    error('C2: opencode.json policies contain a forbidden shell operation');
+  }
+  const policyText = JSON.stringify(config.policies || []);
+  for (const expected of ['shell:*>*', 'shell:*--output=*', 'shell:*--output *']) {
+    if (!policyText.includes(expected)) error(`V1: opencode.json policies missing ${expected}`);
+  }
+
+  const allPermissions = config.permissions || [];
+  for (const rule of allPermissions) {
+    if (rule && rule.action === 'read' && /storage\/logs|database\/.*\.sqlite/.test(rule.resource)) {
+      error(`R5: logs/SQLite must not be in top-level base permissions (${rule.resource})`);
+    }
+  }
+  const countRule = (items, rule) => (items || []).filter((item) => item && item.action === rule.action && item.resource === rule.resource && item.effect === rule.effect).length;
+  for (const rule of spec.base_permissions) {
+    const count = countRule(allPermissions, rule);
+    if (count !== 1) error(`opencode.json: base permission must appear exactly once (${rule.action} ${rule.resource} ${rule.effect}; got ${count})`);
+  }
+  for (const rule of mergePolicies(spec)) {
+    const count = countRule(config.policies, rule);
+    if (count !== 1) error(`opencode.json: generated policy must appear exactly once (${rule.action} ${rule.resource} ${rule.effect}; got ${count})`);
+  }
+
+  // R2 merge-order simulation: a generated deny must come after an existing allow.
+  const simulated = [
+    { action: 'tool.use', resource: 'shell:sudo *', effect: 'allow' },
+    ...mergePolicies(spec),
+  ];
+  const lastSudo = simulated.filter((rule) => rule.action === 'tool.use' && rule.resource === 'shell:sudo *').pop();
+  if (!lastSudo || lastSudo.effect !== 'deny') error('R2: generated deny does not win after an existing allow');
+}
+
+function liveCheck(spec) {
+  const expected = new Set([spec.project.name, ...spec.phase_leads.map((lead) => lead.id), ...spec.workers.map((worker) => worker.id)]);
+  let names = new Set();
+  try {
+    const raw = execFileSync('opencode', ['api', 'get', '/api/agent'], { cwd: ROOT, encoding: 'utf8', timeout: 30000 });
+    const response = JSON.parse(raw);
+    const agents = Array.isArray(response) ? response : (response.data || response.agents || []);
+    names = new Set(agents.map((agent) => agent.id || agent.name).filter(Boolean));
+  } catch (error) {
+    warn(`--live: /api/agent unavailable (${error.message}); falling back to session registration`);
+  }
+
+  if (names.size > 0 && [...expected].some((id) => names.has(id))) {
+    for (const id of expected) {
+      if (!names.has(id)) error(`--live: missing managed agent ${id}`);
+    }
+    for (const name of names) {
+      if ((name.startsWith('team-') || name === spec.project.name) && !expected.has(name)) {
+        error(`--live: unexpected managed agent ${name}`);
+      }
+    }
+    return;
+  }
+
+  // /api/agent can be empty for a fresh location. Verify files and prove each
+  // expected agent is registrable by creating a probe session.
+  const agentsDir = path.join(ROOT, spec.project.agents_dir);
+  if (!fs.existsSync(agentsDir)) {
+    error(`--live: missing agents directory ${spec.project.agents_dir}`);
+    return;
+  }
+  const files = fs.readdirSync(agentsDir).filter((file) => file.endsWith('.md')).map((file) => file.slice(0, -3));
+  for (const id of expected) {
+    if (!files.includes(id)) error(`--live: missing agent file for ${id}`);
+  }
+  for (const id of files) {
+    if ((id.startsWith('team-') || id === spec.project.name) && !expected.has(id)) {
+      error(`--live: unexpected managed agent file ${id}`);
+    }
+  }
+  for (const id of expected) {
+    try {
+      const payload = JSON.stringify({ location: { directory: ROOT }, agent: id, title: `validate-live-${id}` });
+      const raw = execFileSync('opencode', ['api', '--standalone', 'post', '/api/session', '--data', payload], {
+        cwd: ROOT, encoding: 'utf8', timeout: 60000,
+      });
+      const response = JSON.parse(raw);
+      const registered = response && response.data && response.data.agent;
+      if (registered !== id) error(`--live: ${id} is not registrable (got ${registered})`);
+    } catch (probeError) {
+      error(`--live: ${id} failed registration probe: ${probeError.message}`);
+    }
+  }
+}
+
+function main() {
+  const args = parseArgs(process.argv.slice(2));
+  let spec;
+  try {
+    spec = lib.readYaml(YAML_PATH);
+    lib.validateSourceSpec(spec);
+    lib.validateInvariants(spec);
+  } catch (error) {
+    console.error(`validate-team: ${error.message}`);
+    process.exit(1);
+  }
+
+  checkPromptsLeakage(spec);
+  checkGeneratedLeakage(spec);
+  validateConfig(spec);
+  let all = null;
+  if (args.files) {
+    all = validateFiles(spec, args);
+    validateManifest(spec, all);
+  }
+  if (args.live) liveCheck(spec);
+
+  for (const message of warnings) console.warn(`warning: ${message}`);
+  for (const message of errors) console.error(`error: ${message}`);
+  console.log(`validation: ${errors.length} error(s), ${warnings.length} warning(s)`);
+  process.exit(errors.length ? 1 : 0);
+}
+
+main();

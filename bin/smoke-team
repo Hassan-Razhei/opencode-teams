@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+"""Create an OpenCode session, send a prompt, wait, and print the result.
+
+Usage:
+  bin/smoke-team --agent app-entity --prompt-file /tmp/prompt.txt --timeout 900
+  bin/smoke-team --agent team-verify-runner --prompt "..." --title permission-test
+
+This is an operator tool, not part of the application runtime.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def api(method: str, path: str, data=None, timeout: int = 120):
+    cmd = ["opencode", "api", method, path]
+    if data is not None:
+        cmd.extend(["--data", json.dumps(data, ensure_ascii=False)])
+    proc = subprocess.run(
+        cmd,
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"opencode api {method} {path} failed ({proc.returncode}):\n"
+            f"{proc.stderr}\n{proc.stdout}"
+        )
+    text = proc.stdout.strip()
+    if not text:
+        return None
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        return text
+
+
+def session_info(session_id: str):
+    response = api("get", f"/api/session/{session_id}")
+    return (response or {}).get("data", {})
+
+
+def is_busy(session_id: str) -> bool:
+    info = session_info(session_id)
+    time_info = info.get("time", {})
+    busy = time_info.get("busy")
+    idle = time_info.get("idle")
+    if not busy:
+        return False
+    if idle and idle >= busy:
+        return False
+    return True
+
+
+def wait_until_idle(session_id: str, timeout: int):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            api("post", f"/api/experimental/session/{session_id}/wait", timeout=90)
+        except subprocess.TimeoutExpired:
+            pass
+        if not is_busy(session_id):
+            return True
+        time.sleep(2)
+    return False
+
+
+def last_assistant_error(session_id: str):
+    response = api("get", f"/api/session/{session_id}/message")
+    messages = (response or {}).get("data", [])
+    for message in reversed(messages):
+        if message.get("type") != "assistant":
+            continue
+        return {
+            "finish": message.get("finish"),
+            "error": message.get("error"),
+            "model": message.get("model"),
+        }
+    return None
+
+
+def last_assistant_text(session_id: str, limit: int = 6):
+    response = api("get", f"/api/session/{session_id}/message")
+    messages = (response or {}).get("data", [])
+    texts = []
+    for message in messages:
+        if message.get("type") != "assistant":
+            continue
+        for content in message.get("content", []):
+            if content.get("type") == "text" and content.get("text"):
+                texts.append(content["text"])
+    return texts[-limit:]
+
+
+def state_files():
+    files = []
+    for path in sorted((ROOT / ".agent" / "team").rglob("*")):
+        if path.is_file() and path.name != ".gitkeep":
+            files.append(path.relative_to(ROOT))
+    return files
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--agent", required=True)
+    parser.add_argument("--model", help="provider/model, e.g. opencode-go/deepseek-v4.1-flash")
+    parser.add_argument("--prompt")
+    parser.add_argument("--prompt-file")
+    parser.add_argument("--title", default="smoke-test")
+    parser.add_argument("--timeout", type=int, default=900)
+    parser.add_argument("--quiet", action="store_true")
+    args = parser.parse_args()
+
+    if not args.prompt and not args.prompt_file:
+        parser.error("provide --prompt or --prompt-file")
+
+    prompt = args.prompt
+    if args.prompt_file:
+        prompt = Path(args.prompt_file).read_text(encoding="utf-8")
+
+    payload = {
+        "location": {"directory": str(ROOT)},
+        "agent": args.agent,
+        "title": args.title,
+    }
+    if args.model:
+        provider_id, model_id = args.model.split("/", 1)
+        payload["model"] = {"providerID": provider_id, "id": model_id}
+
+    created = api(
+        "post",
+        "/api/session",
+        payload,
+    )
+    session = (created or {}).get("data", {})
+    session_id = session.get("id")
+    if not session_id:
+        print(f"could not create session: {created}", file=sys.stderr)
+        return 1
+
+    print(f"session: {session_id}", flush=True)
+    api(
+        "post",
+        f"/api/session/{session_id}/prompt",
+        {"text": prompt},
+        timeout=120,
+    )
+    print("prompt queued; waiting...", flush=True)
+
+    if not wait_until_idle(session_id, args.timeout):
+        print(f"timeout after {args.timeout}s; session may still be running", file=sys.stderr)
+
+    info = session_info(session_id)
+    print(
+        json.dumps(
+            {
+                "session": session_id,
+                "agent": info.get("agent"),
+                "tokens": info.get("tokens"),
+                "cost": info.get("cost"),
+                "time": info.get("time"),
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+
+    if not args.quiet:
+        error_info = last_assistant_error(session_id)
+        if error_info and (error_info.get("finish") == "error" or error_info.get("error")):
+            print("\n=== last assistant error ===")
+            print(json.dumps(error_info, ensure_ascii=False, indent=2))
+
+        print("\n=== last assistant text ===")
+        for text in last_assistant_text(session_id):
+            print(text)
+            print("-" * 60)
+
+    print("\n=== state files ===")
+    for path in state_files():
+        print(path)
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
