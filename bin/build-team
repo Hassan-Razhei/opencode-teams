@@ -121,13 +121,12 @@ function agentPermissions(spec, agent, role) {
 
   permissions.push({ action: 'subagent', resource: '*', effect: 'deny' });
   if (role === 'leader') {
-    for (const lead of spec.phase_leads) {
-      permissions.push({ action: 'subagent', resource: lead.id, effect: 'allow' });
-    }
-    for (const id of spec.fast_path || []) {
-      permissions.push({ action: 'subagent', resource: id, effect: 'allow' });
-    }
-    for (const id of spec.shared_subagents || []) {
+    const allowed = new Set([
+      ...spec.phase_leads.map((lead) => lead.id),
+      ...(spec.fast_path || []),
+      ...(spec.shared_subagents || []),
+    ]);
+    for (const id of allowed) {
       permissions.push({ action: 'subagent', resource: id, effect: 'allow' });
     }
   } else if (role === 'phase') {
