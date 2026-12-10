@@ -348,9 +348,13 @@ function validateInvariants(spec) {
   const hasOutputSpace = shellResources.has('shell:*--output *');
   assert(hasOutputEq && hasOutputSpace, 'V1: policies.shell must deny both --output= and --output ');
 
-  // F6: ops must not use a broad git branch allow.
+  // F6: ops must not use a broad or destructive git branch allow.
   const ops = commands.ops_read_only || [];
-  assert(!ops.includes('git branch*'), 'F6: commands.ops_read_only must not contain git branch*');
+  for (const item of ops) {
+    if (/^git branch(?:\s|\*|$)/.test(item) && !/^git branch --(?:list|show-current)(?:\s|$|\*)/.test(item)) {
+      fail(`F6: commands.ops_read_only may only allow git branch --list/--show-current (got ${item})`);
+    }
+  }
   for (const pattern of ['git branch -d*', 'git branch -D*', 'git branch -m*', 'git branch -M*', 'git branch -c*', 'git branch -C*', 'git branch -f*']) {
     assert(forbidden.includes(pattern), `F6: commands.forbidden must include ${pattern}`);
   }
