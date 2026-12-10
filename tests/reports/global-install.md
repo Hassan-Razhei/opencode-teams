@@ -41,6 +41,8 @@ Build remains the default; Build/Plan remain unchanged.
 - `opencode run --agent global-app-entity` returned `GLOBAL-PLUGIN-OK`.
 - `global-team-discovery-architecture` called the `team_manifest` tool and
   returned the correct file count.
+- `global-team-impl-backend` attempted `git diff > /tmp/...`; the shell call was
+  denied and no file was created.
 - EntityRev still exposes `app-lead`, `build`, and `plan`; the plugin agents
   coexist without local changes.
 
