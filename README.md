@@ -59,8 +59,7 @@ copied. Install it under `~/.config/opencode/plugins/opencode-team/`, run
 Keep `experimental.subagent_depth: 2` in the global config.
 
 The package does not set `default_agent`, add global permissions/policies, or
-change Build/Plan. Publishing uses npm Trusted Publishing (OIDC); see
-`packages/opencode-team/README.md`.
+change Build/Plan. The repository is the GitHub-hosted source; npm publishing is optional.
 
 ## Layout
 

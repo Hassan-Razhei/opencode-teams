@@ -64,13 +64,6 @@ No global policies are added. The `team_manifest` tool is granted only to
 excludes secrets/logs/SQLite/vendor/build output, and returns
 `path, lines, sha256, layer`.
 
-## Publishing
-
-The package is intended to publish through npm Trusted Publishing (OIDC) from
-GitHub Actions. The first `0.1.0` publish is interactive with npm login + 2FA;
-after that `npm trust github` configures the workflow and tags publish without
-long-lived tokens.
-
 ## Limitations
 
 - The plugin cannot set `experimental.subagent_depth`; it remains a config line.

@@ -41,49 +41,9 @@ opencode api get /api/agent
 `global-app-entity` should be primary; the `global-team-*` agents should be
 subagents.
 
-## First publish
+## Optional npm publishing
 
-The package lives in:
-
-```text
-https://github.com/Hassan-Razhei/opencode-teams
-```
-
-Trusted publishing requires the package to exist. Publish `0.1.0` once with
-interactive npm login and 2FA:
-
-```bash
-cd packages/opencode-team
-npm login --auth-type=web
-npm publish --access public
-```
-
-Then configure trusted publishing for future CI releases:
-
-```bash
-npm trust github opencode-global-team \
-  --file publish.yml \
-  --repo Hassan-Razhei/opencode-teams \
-  --allow-publish \
-  --yes
-```
-
-This requires npm >= 11.15.0, write access to the package, and account-level
-2FA.
-
-After that, `.github/workflows/publish.yml` publishes on a `v*` tag with OIDC
-and provenance; no `NPM_TOKEN` is needed.
-
-```bash
-git tag v0.1.1
-git push origin v0.1.1
-```
-
-## Why not NPM_TOKEN?
-
-npm is restricting tokens that bypass 2FA: account changes from Aug 2026 and
-direct publishing from Jan 2027. Trusted publishing via GitHub Actions OIDC
-avoids long-lived publish tokens.
+This repository is used as a GitHub-hosted OpenCode plugin source. Publishing to npm is optional; install it from GitHub with the instructions above or use `opencode plugin add` with a Git package target.
 
 ## Security
 
