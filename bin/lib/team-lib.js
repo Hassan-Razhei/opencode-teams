@@ -42,6 +42,14 @@ function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+function assertKeys(object, allowed, context) {
+  assert(isPlainObject(object), `${context} must be an object`);
+  const set = new Set(allowed);
+  for (const key of Object.keys(object)) {
+    assert(set.has(key), `${context}.${key} is not allowed`);
+  }
+}
+
 function readYaml(file) {
   if (!fs.existsSync(file)) fail(`missing ${file}`);
   try {
@@ -211,6 +219,7 @@ function validateCommandsShape(spec) {
 
 function validatePolicyShape(spec) {
   assert(isPlainObject(spec.policies), 'policies must be an object');
+  assertKeys(spec.policies, ['shell', 'stack', 'mcp', 'skills'], 'policies');
   for (const key of ['shell', 'stack']) {
     assert(Array.isArray(spec.policies[key]), `policies.${key} must be a list`);
     for (const rule of spec.policies[key]) {
@@ -220,15 +229,15 @@ function validatePolicyShape(spec) {
       assert(rule.effect === 'allow' || rule.effect === 'deny', `policies.${key}: effect must be allow|deny`);
     }
   }
-  assert(isPlainObject(spec.policies.mcp), 'policies.mcp must be an object');
+  assertKeys(spec.policies.mcp, ['deny_servers', 'deny_tools'], 'policies.mcp');
   assert(Array.isArray(spec.policies.mcp.deny_servers), 'policies.mcp.deny_servers must be a list');
   assert(Array.isArray(spec.policies.mcp.deny_tools), 'policies.mcp.deny_tools must be a list');
-  assert(isPlainObject(spec.policies.skills), 'policies.skills must be an object');
+  assertKeys(spec.policies.skills, ['deny'], 'policies.skills');
   assert(Array.isArray(spec.policies.skills.deny), 'policies.skills.deny must be a list');
 }
 
 function validateProject(spec) {
-  assert(isPlainObject(spec.project), 'project must be an object');
+  assertKeys(spec.project, ['name', 'stack', 'root', 'state_dir', 'agents_dir', 'instructions', 'model', 'language', 'source_roots'], 'project');
   for (const key of ['name', 'stack', 'state_dir', 'agents_dir', 'instructions']) {
     assert(typeof spec.project[key] === 'string' && spec.project[key].length > 0, `project.${key} is required`);
   }
@@ -239,6 +248,11 @@ function validateProject(spec) {
 
 function validateSourceSpec(spec) {
   assert(isPlainObject(spec), 'team.yaml must be an object');
+  assertKeys(spec, [
+    'version', 'template_version', 'project', 'commands', 'shell_profiles',
+    'policies', 'base_permissions', 'skills', 'mcp', 'steps', 'model_profiles',
+    'guidance', 'phase_leads', 'workers', 'shared_subagents', 'fast_path', 'routing',
+  ], 'team.yaml');
   assert(spec.version === 1, 'version must be 1');
   assert(typeof spec.template_version === 'string', 'template_version is required');
   validateProject(spec);
@@ -247,31 +261,38 @@ function validateSourceSpec(spec) {
 
   assert(Array.isArray(spec.base_permissions), 'base_permissions must be a list');
   for (const rule of spec.base_permissions) {
-    assert(isPlainObject(rule), 'base_permissions entries must be objects');
+    assertKeys(rule, ['action', 'resource', 'effect'], 'base_permissions entry');
     assert(typeof rule.action === 'string' && rule.action.length > 0, 'base_permissions.action is required');
     assert(typeof rule.resource === 'string' && rule.resource.length > 0, 'base_permissions.resource is required');
     assert(['allow', 'deny', 'ask'].includes(rule.effect), 'base_permissions.effect must be allow|deny|ask');
   }
 
-  assert(isPlainObject(spec.skills), 'skills must be an object');
+  assertKeys(spec.skills, SKILL_KINDS, 'skills');
   for (const kind of SKILL_KINDS) {
     assert(Array.isArray(spec.skills[kind]), `skills.${kind} must be a list`);
     for (const skill of spec.skills[kind]) assert(typeof skill === 'string' && skill.length > 0, `skills.${kind} must contain strings`);
   }
 
-  assert(isPlainObject(spec.mcp), 'mcp must be an object');
+  assertKeys(spec.mcp, ['allow', 'prefer'], 'mcp');
   assert(Array.isArray(spec.mcp.allow), 'mcp.allow must be a list');
   assert(Array.isArray(spec.mcp.prefer), 'mcp.prefer must be a list');
 
-  assert(isPlainObject(spec.steps), 'steps must be an object');
+  assertKeys(spec.steps, [...LEAD_KINDS, ...KINDS], 'steps');
   for (const kind of [...LEAD_KINDS, ...KINDS]) {
     assert(Number.isInteger(spec.steps[kind]) && spec.steps[kind] > 0, `steps.${kind} must be a positive integer`);
   }
 
-  assert(isPlainObject(spec.model_profiles), 'model_profiles must be an object');
+  assertKeys(spec.model_profiles, [...LEAD_KINDS, ...KINDS], 'model_profiles');
   for (const kind of [...LEAD_KINDS, ...KINDS]) {
     const value = spec.model_profiles[kind];
     assert(value === null || (typeof value === 'string' && value.includes('/')), `model_profiles.${kind} must be provider/model or null`);
+  }
+
+  assertKeys(spec.guidance, ['small', 'medium', 'large', 'audit'], 'guidance');
+  for (const bucket of ['small', 'medium', 'large', 'audit']) {
+    assertKeys(spec.guidance[bucket], ['workers', 'waves'], `guidance.${bucket}`);
+    assert(Number.isInteger(spec.guidance[bucket].workers) && spec.guidance[bucket].workers > 0, `guidance.${bucket}.workers must be positive`);
+    assert(Number.isInteger(spec.guidance[bucket].waves) && spec.guidance[bucket].waves > 0, `guidance.${bucket}.waves must be positive`);
   }
 
   assert(Array.isArray(spec.phase_leads) && spec.phase_leads.length > 0, 'phase_leads are required');
@@ -281,6 +302,7 @@ function validateSourceSpec(spec) {
   const phases = new Map();
   const prefixes = new Set();
   for (const lead of spec.phase_leads) {
+    assertKeys(lead, ['id', 'phase', 'prefix', 'board', 'steps', 'description'], 'phase lead');
     for (const key of ['id', 'phase', 'prefix', 'board', 'description']) {
       assert(typeof lead[key] === 'string' && lead[key].length > 0, `phase lead ${lead.id || '?'}: ${key} is required`);
     }
@@ -296,6 +318,7 @@ function validateSourceSpec(spec) {
 
   const workerIds = new Set();
   for (const worker of spec.workers) {
+    assertKeys(worker, ['id', 'phase', 'kind', 'shell_profile', 'steps', 'description', 'scope', 'deny_scope', 'writes_state', 'read_allow', 'special_focus', 'model'], 'worker');
     assert(typeof worker.id === 'string' && worker.id.length > 0, 'worker id is required');
     assert(!worker.id.includes('/'), `${worker.id}: worker id must be flat`);
     assert(!ids.has(worker.id), `duplicate agent id: ${worker.id}`);
@@ -325,6 +348,17 @@ function validateSourceSpec(spec) {
   }
   for (const id of spec.shared_subagents) {
     assert(ids.has(id), `shared_subagents references unknown agent: ${id}`);
+  }
+
+  assertKeys(spec.routing, ['examples'], 'routing');
+  assert(Array.isArray(spec.routing.examples), 'routing.examples must be a list');
+  for (const example of spec.routing.examples) {
+    assertKeys(example, ['request', 'agents'], 'routing example');
+    assert(typeof example.request === 'string' && example.request.length > 0, 'routing example request is required');
+    assert(Array.isArray(example.agents) && example.agents.length > 0, 'routing example agents are required');
+    for (const id of example.agents) {
+      assert(ids.has(id), `routing example references unknown agent: ${id}`);
+    }
   }
 }
 
