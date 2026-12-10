@@ -1,0 +1,15 @@
+{
+  "name": "opencode-team",
+  "version": "0.1.0",
+  "description": "Global OpenCode team agents and safe manifest tool",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "files": [
+    "src"
+  ],
+  "dependencies": {
+    "@opencode/plugin": "2.4.5"
+  }
+}

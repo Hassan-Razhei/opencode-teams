@@ -40,15 +40,15 @@ for every managed agent with `opencode api --standalone`.
   `git diff*`; redirection/`--output` must still be denied by policy.
 - `fixtures/mcp/mock.md` — guidance for a mock MCP server / tool deny test.
 
-## Global install
+## Global plugin package
 
-```bash
-bin/install-global --project=/path/to/generated/project --dry-run
-bin/install-global --project=/path/to/generated/project
-```
+`packages/opencode-team/` registers the team through the OpenCode plugin API.
+Install it under `~/.config/opencode/plugins/opencode-team/`, run `npm install`,
+and add `./plugins/opencode-team` to the global `plugins` array. Keep
+`experimental.subagent_depth: 2`.
 
-Namespaced agents only; no global default/policies/permissions. See
-`reports/global-install.md`.
+No global default/policies/permissions. See `reports/global-install.md` and
+`packages/opencode-team/README.md`.
 
 ## Reports
 
