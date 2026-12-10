@@ -256,7 +256,7 @@ function validateFiles(spec, args) {
     else if (agent.kind === 'phase') validatePhase(spec, agent.lead, data);
     else validateWorker(spec, agent.worker, data, profiles);
   }
-  return all;
+  return selected;
 }
 
 function validateManifest(spec, all) {
