@@ -199,6 +199,7 @@ skills:
   analyst:
     - laravel-best-practices
     - testing-best-practices
+    - ai-sdk-development
   implementer:
     - laravel-best-practices
     - testing-best-practices
