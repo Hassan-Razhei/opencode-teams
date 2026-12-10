@@ -43,8 +43,25 @@ subagents.
 
 ## Publish
 
-The package is a normal npm package with the server part at `exports["."]`.
-Publish it and install with:
+This package lives in:
+
+```text
+https://github.com/Hassan-Razhei/opencode-teams
+```
+
+The GitHub Actions workflow `.github/workflows/publish.yml` publishes on a
+`v*` tag. Add an npm automation/granular token with publish permission as the
+`NPM_TOKEN` repository secret, then push a tag:
+
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+The workflow runs `npm ci`, `npm test`, and
+`npm publish --access public --provenance`.
+
+After publishing:
 
 ```bash
 opencode plugin add opencode-global-team

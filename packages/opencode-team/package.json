@@ -25,5 +25,18 @@
   ],
   "publishConfig": {
     "access": "public"
+  },
+  "author": "Hassan-Razhei",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Hassan-Razhei/opencode-teams.git",
+    "directory": "packages/opencode-team"
+  },
+  "homepage": "https://github.com/Hassan-Razhei/opencode-teams/tree/main/packages/opencode-team#readme",
+  "bugs": {
+    "url": "https://github.com/Hassan-Razhei/opencode-teams/issues"
+  },
+  "scripts": {
+    "test": "node scripts/check.mjs"
   }
 }
