@@ -13,6 +13,8 @@
 - Filter unsafe project commands before granting shell permissions.
 - Add unit tests for project configuration, command expansion, security
   filtering, and edit-root ordering.
+- Document `opencode plugin add opencode-global-team`, updates, and the global
+  namespace vs per-project teams.
 
 ## 0.1.0 — 2026-12-10
 

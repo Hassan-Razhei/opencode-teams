@@ -9,7 +9,26 @@ An OpenCode plugin package that registers the global team at runtime:
 It does not copy agent files, set a default agent, or add global policies.
 Build/Plan remain unchanged.
 
-## Install locally
+## Install from npm
+
+```bash
+opencode plugin add opencode-global-team
+```
+
+After `opencode plugin add`, the global config contains:
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "experimental": { "subagent_depth": 2 },
+  "plugins": ["opencode-global-team"]
+}
+```
+
+`subagent_depth: 2` is required for the leader → phase lead → worker chain. The
+plugin API cannot set it.
+
+## Install from source
 
 ```bash
 mkdir -p ~/.config/opencode/plugins/opencode-team
@@ -18,18 +37,7 @@ cd ~/.config/opencode/plugins/opencode-team
 npm install
 ```
 
-Add to `~/.config/opencode/opencode.json`:
-
-```json
-{
-  "$schema": "https://opencode.ai/config.json",
-  "experimental": { "subagent_depth": 2 },
-  "plugins": ["./plugins/opencode-team"]
-}
-```
-
-`subagent_depth: 2` is required for the leader → phase lead → worker chain. The
-plugin API cannot set it.
+Then use `"plugins": ["./plugins/opencode-team"]` in the global config.
 
 Check:
 
@@ -77,9 +85,22 @@ npm run check:agents
 `check:agents` fails if the committed file is stale. CI runs both the check and
 the package tests.
 
-## Optional npm publishing
+## Package and releases
 
-This repository is used as a GitHub-hosted OpenCode plugin source. Publishing to npm is optional; install it from GitHub with the instructions above or use `opencode plugin add` with a Git package target.
+The published npm package is `opencode-global-team`. The GitHub repository is
+the source and release history.
+
+Update an installation:
+
+```bash
+opencode plugin update opencode-global-team
+```
+
+Or pin a version:
+
+```bash
+opencode plugin add opencode-global-team@0.1.1
+```
 
 ## Security
 

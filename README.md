@@ -59,7 +59,16 @@ copied. Install it under `~/.config/opencode/plugins/opencode-team/`, run
 Keep `experimental.subagent_depth: 2` in the global config.
 
 The package does not set `default_agent`, add global permissions/policies, or
-change Build/Plan. The repository is the GitHub-hosted source; npm publishing is optional.
+change Build/Plan.
+
+Install the published package:
+
+```bash
+opencode plugin add opencode-global-team
+```
+
+Keep `experimental.subagent_depth: 2` in the global config. The repository
+remains the source; local installation is supported for development.
 
 ## Development
 
@@ -158,7 +167,9 @@ F1 read_allow, R10 MCP conflicts, generated frontmatter, manifest hashes, and
 ## Design notes
 
 - Agent IDs come from flat file names; `name:` in frontmatter is not used.
-- The leader is generated per project; there is no global `team-*` leader.
+- The template generates a per-project leader. The optional npm plugin registers
+  a namespaced global leader (`global-app-entity`) and `global-team-*` agents,
+  so it can coexist with per-project teams.
 - `policies` has four independent categories: `shell`, `stack`, `mcp`, `skills`.
 - The policy floor is intentionally small and cannot be widened by an agent.
 - `bin/team-manifest` is the only supported inventory/hash helper; it excludes
