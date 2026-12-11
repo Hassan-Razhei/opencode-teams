@@ -99,7 +99,7 @@ opencode plugin update opencode-global-team
 Or pin a version:
 
 ```bash
-opencode plugin add opencode-global-team@0.1.1
+opencode plugin add opencode-global-team@0.1.2
 ```
 
 ## Security

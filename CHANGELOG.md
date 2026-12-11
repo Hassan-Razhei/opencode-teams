@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.2 — 2026-12-11
+
+- Correct the npm-facing README: document `opencode plugin add
+  opencode-global-team`, the global namespace, updates, and the difference
+  between per-project and global teams.
+- No runtime changes; this release carries the documentation fix that missed
+  0.1.1.
+
 ## 0.1.1 — 2026-12-11
 
 - Generate `packages/opencode-team/src/agents.json` from the template source
