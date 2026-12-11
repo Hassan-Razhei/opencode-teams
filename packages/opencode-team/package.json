@@ -1,6 +1,6 @@
 {
   "name": "opencode-global-team",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Global OpenCode team agents and a safe team_manifest tool",
   "type": "module",
   "exports": {
@@ -37,6 +37,9 @@
     "url": "https://github.com/Hassan-Razhei/opencode-teams/issues"
   },
   "scripts": {
-    "test": "node scripts/check.mjs"
+    "build:agents": "node scripts/build-agents.mjs",
+    "check:agents": "node scripts/build-agents.mjs --check",
+    "test": "node scripts/check.mjs && node --test tests/*.test.mjs",
+    "prepack": "npm run check:agents && npm test"
   }
 }

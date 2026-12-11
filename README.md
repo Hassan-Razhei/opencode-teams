@@ -61,6 +61,24 @@ Keep `experimental.subagent_depth: 2` in the global config.
 The package does not set `default_agent`, add global permissions/policies, or
 change Build/Plan. The repository is the GitHub-hosted source; npm publishing is optional.
 
+## Development
+
+```bash
+cd packages/opencode-team
+npm ci
+npm run build:agents   # regenerate agents.json from the template source
+npm run check:agents   # fail if agents.json is stale
+npm test
+```
+
+Project-aware behavior is implemented in `packages/opencode-team/src/project.js`:
+when a location has `team/team.yaml`, the plugin adds that project's commands,
+source roots, and context to the global agents. Unsafe commands are filtered
+before they become shell permissions.
+
+CI runs the template invariants, package tests, generated-agent drift check, and
+`npm pack --dry-run`.
+
 ## Layout
 
 ```text

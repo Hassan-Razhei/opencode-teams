@@ -1,0 +1,32 @@
+name: ci
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Template invariants
+        run: node --test tests/invariants.test.js
+      - name: Install package dependencies
+        working-directory: packages/opencode-team
+        run: npm ci
+      - name: Generated agents are current
+        working-directory: packages/opencode-team
+        run: npm run check:agents
+      - name: Package tests
+        working-directory: packages/opencode-team
+        run: npm test
+      - name: Package dry-run
+        working-directory: packages/opencode-team
+        run: npm pack --dry-run --ignore-scripts
